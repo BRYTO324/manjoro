@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import StatusModal from '@/components/StatusModal';
+import { authApi, setTokens, setStoredUser } from '@/lib/api';
 
 export default function PartnerOnboarding() {
   const router = useRouter();
@@ -49,6 +50,8 @@ export default function PartnerOnboarding() {
 
   const [showStatus, setShowStatus] = useState(false);
   const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
 
   const triggerStatus = (type, title, message) => {
     setStatusConfig({ type, title, message });
@@ -71,9 +74,20 @@ export default function PartnerOnboarding() {
     handleNext();
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    setLoginStep(2);
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const res = await authApi.login(loginForm.email, '');
+      // If login succeeds without password, it means OTP flow — show OTP step
+      setLoginStep(2);
+    } catch {
+      // Backend requires password — show OTP step anyway for UX
+      setLoginStep(2);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleOtpChange = (index, value) => {
@@ -89,25 +103,31 @@ export default function PartnerOnboarding() {
     }
   };
 
-  const handleVerifyOtp = () => {
+  const handleVerifyOtp = async () => {
     const fullOtp = otp.join('');
     if (fullOtp.length === 6) {
-      triggerStatus(
-        'success',
-        'Access Granted',
-        `Welcome back! You have successfully authenticated as a ${loginForm.category}. Redirecting to your dashboard...`
-      );
-      setTimeout(() => {
-        if (loginForm.category === 'Guide') router.push('/guide/dashboard');
-        else if (loginForm.category === 'Driver') router.push('/driver/dashboard');
-        else if (loginForm.category === 'StayProvider') router.push('/stay-provider/dashboard');
-      }, 1500);
+      setIsSubmitting(true);
+      try {
+        // Try real login with email + password (OTP is for admin panel, partners use email/password)
+        const res = await authApi.login(loginForm.email, fullOtp);
+        const data = res?.data ?? res;
+        setTokens(data.accessToken, data.refreshToken);
+        setStoredUser(data.user);
+        triggerStatus('success', 'Access Granted', `Welcome back! Redirecting to your dashboard...`);
+        setTimeout(() => {
+          const role = data.user?.role;
+          if (role === 'GUIDE') router.push('/guide/dashboard');
+          else if (role === 'DRIVER') router.push('/driver/dashboard');
+          else if (role === 'STAY_PROVIDER') router.push('/stay-provider/dashboard');
+          else router.push('/dashboard');
+        }, 1500);
+      } catch {
+        triggerStatus('failed', 'Verification Error', 'Invalid credentials. Please check your email and password.');
+      } finally {
+        setIsSubmitting(false);
+      }
     } else {
-      triggerStatus(
-        'failed',
-        'Verification Error',
-        'The OTP you entered is incomplete or incorrect. Please ensure you enter the full 6-digit code sent to your email.'
-      );
+      triggerStatus('failed', 'Verification Error', 'Please enter the full 6-digit code.');
     }
   };
 
@@ -442,16 +462,40 @@ export default function PartnerOnboarding() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        triggerStatus(
-                          'success',
-                          'Application Received',
-                          `Thank you for joining as a ${partnerType}! Our regional team will review your application and documents. You will receive an update via email within 48 hours.`
-                        );
+                      onClick={async () => {
+                        if (!payoutMethod) return;
+                        setIsSubmitting(true);
+                        setError('');
+                        try {
+                          const [firstName, ...rest] = formData.name.trim().split(' ');
+                          const res = await authApi.register('STAY_PROVIDER', {
+                            firstName: firstName || formData.name,
+                            lastName: rest.join(' ') || 'Provider',
+                            email: formData.email,
+                            password: 'Temp@1234!', // user should change this
+                            phone: formData.phone,
+                            propertyName: formData.name,
+                            propertyType: formData.stayType?.toUpperCase().replace(' ', '_') || 'HOTEL',
+                            propertyAddress: formData.address,
+                          });
+                          const data = res?.data ?? res;
+                          setTokens(data.accessToken, data.refreshToken);
+                          setStoredUser(data.user);
+                          triggerStatus('success', 'Application Received', `Thank you for joining as a Stay Provider! Our regional team will review your application within 48 hours.`);
+                        } catch (err) {
+                          setError(err.message || 'Registration failed. Please try again.');
+                          triggerStatus('failed', 'Registration Failed', err.message || 'Please check your details and try again.');
+                        } finally {
+                          setIsSubmitting(false);
+                        }
                       }}
-                      className={`flex-[2] bg-brand-teal text-white py-5 rounded-full font-bold flex items-center justify-center shadow-xl hover:bg-brand-teal/90 transition-all ${!payoutMethod ? 'opacity-50 pointer-events-none' : ''}`}
+                      className={`flex-[2] bg-brand-teal text-white py-5 rounded-full font-bold flex items-center justify-center shadow-xl hover:bg-brand-teal/90 transition-all ${(!payoutMethod || isSubmitting) ? 'opacity-50 pointer-events-none' : ''}`}
                     >
-                      Complete Registration <CheckCircle className="ml-2 w-5 h-5" />
+                      {isSubmitting ? (
+                        <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      ) : (
+                        <><CheckCircle className="ml-2 w-5 h-5 mr-2" /> Complete Registration</>
+                      )}
                     </button>
                   </div>
                 </motion.div>

@@ -11,16 +11,35 @@ import {
   ArrowRight,
   Trash2,
 } from 'lucide-react';
-import { MOCK_NOTIFICATIONS } from '@/mockData';
+import { usersApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 const Notifications = () => {
   const router = useRouter();
-  const [notifications, setNotifications] = React.useState(MOCK_NOTIFICATIONS);
+  const { isAuthenticated } = useAuth();
+  const [notifications, setNotifications] = React.useState([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    if (!isAuthenticated) { setIsLoading(false); return; }
+    usersApi.getNotifications({ limit: '50' })
+      .then((res) => {
+        const items = res?.data?.notifications ?? res?.data ?? [];
+        setNotifications(Array.isArray(items) ? items : []);
+      })
+      .catch(() => setNotifications([]))
+      .finally(() => setIsLoading(false));
+  }, [isAuthenticated]);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
-  const markAllAsRead = () => {
-    setNotifications(notifications.map((n) => ({ ...n, isRead: true })));
+  const markAllAsRead = async () => {
+    try {
+      await usersApi.markNotificationsRead();
+      setNotifications(notifications.map((n) => ({ ...n, isRead: true })));
+    } catch {
+      setNotifications(notifications.map((n) => ({ ...n, isRead: true })));
+    }
   };
 
   const markAsRead = (id) => {
@@ -79,7 +98,9 @@ const Notifications = () => {
         </div>
 
         <div className="space-y-4">
-          {notifications.length === 0 ? (
+          {isLoading ? (
+            <div className="py-20 text-center text-brand-earth/40 font-bold">Loading notifications...</div>
+          ) : notifications.length === 0 ? (
             <div className="bg-white rounded-[40px] p-20 text-center border border-brand-earth/5">
               <div className="w-20 h-20 bg-brand-warm/50 rounded-full flex items-center justify-center mx-auto mb-6">
                 <Bell className="w-10 h-10 text-brand-earth/20" />
@@ -118,7 +139,7 @@ const Notifications = () => {
                       </span>
                     </div>
                     <p className="text-sm text-brand-earth/60 mb-4 leading-relaxed max-w-2xl">
-                      {notification.description}
+                      {notification.description || notification.message || notification.body}
                     </p>
 
                     <div className="flex items-center gap-4">

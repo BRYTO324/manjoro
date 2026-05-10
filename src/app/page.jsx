@@ -1,5 +1,5 @@
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Search,
@@ -17,10 +17,11 @@ import {
   ChevronRight,
   BadgeCheck,
 } from 'lucide-react';
-import { MOCK_TRIPS, MOCK_SPECIALISTS } from '@/mockData';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
+import { searchApi } from '@/lib/api';
+import { MOCK_TRIPS, MOCK_SPECIALISTS } from '@/mockData';
 
 export default function Home() {
   const router = useRouter();
@@ -35,6 +36,89 @@ export default function Home() {
   const [guestCount, setGuestCount] = useState(1);
   const [activeLiveTripIndex, setActiveLiveTripIndex] = useState(0);
 
+  // Real data state — falls back to mock if API unavailable
+  const [apiTrips, setApiTrips] = useState(null);
+  const [apiSpecialists, setApiSpecialists] = useState(null);
+
+  useEffect(() => {
+    searchApi.searchExperiences({ limit: '20' })
+      .then((res) => {
+        // API returns { data: { items: [...], total } }
+        const raw = res?.data?.items ?? res?.data?.experiences ?? res?.data ?? null;
+        const data = Array.isArray(raw) ? raw : null;
+        if (data && data.length > 0) {
+          // Currency → USD conversion rates (approximate)
+          const toUsd = { TZS: 2650, KES: 130, GHS: 15, ZAR: 18, USD: 1, EUR: 0.92, GBP: 0.79, AED: 3.67 };
+
+          // Normalize API shape to what the UI expects
+          const normalized = data.map((exp) => {
+            const currency = exp.currency || 'TZS';
+            const rate = toUsd[currency] || 1;
+            const localPrice = Number(exp.basePrice);
+            return {
+              ...exp,
+              coverImage: exp.coverImageUrl || `https://picsum.photos/seed/${exp.id}/800/600`,
+              price: {
+                local: localPrice,
+                usd: Math.round(localPrice / rate),
+                currency,
+              },
+              location: {
+                city: exp.locationName || exp.locationAddress?.split(',')[0]?.trim() || '—',
+                country: exp.locationAddress?.split(',').pop()?.trim() || '—',
+              },
+              duration: exp.durationHours ? `${exp.durationHours} Hours` : '—',
+              rating: exp.rating || 0,
+              reviewCount: exp.totalReviews || 0,
+              experienceType: exp.category || exp.experienceType || 'Experience',
+              groupType: exp.groupType || 'Group',
+              isSponsored: exp.isSponsored || false,
+              guideId: exp.guide?.id,
+              guideName: exp.guide?.user
+                ? `${exp.guide.user.firstName} ${exp.guide.user.lastName}`
+                : null,
+              rides: exp.rides || [],
+              accommodations: exp.accommodations || [],
+            };
+          });
+          setApiTrips(normalized);
+
+          // Extract unique guides as specialists — enrich with display fields
+          const guideMap = new Map();
+          data.forEach((exp) => {
+            if (!exp.guide) return;
+            if (!guideMap.has(exp.guide.id)) {
+              const g = exp.guide;
+              guideMap.set(g.id, {
+                id: g.id,
+                name: g.user ? `${g.user.firstName} ${g.user.lastName}` : 'Guide',
+                profilePhoto: g.user?.avatarUrl || `https://picsum.photos/seed/${g.id}/400/400`,
+                type: (g.specializations?.[0] || 'Local') + ' Guide',
+                specializations: g.specializations || [],
+                rating: g.rating || 0,
+                completedTrips: g.totalReviews || 0,
+                responseTime: '< 2 hrs',
+                description: g.bio || 'Experienced local guide with deep knowledge of the region.',
+                bio: g.bio || '',
+                baseLocation: g.baseLocation,
+                verificationStatus: g.verificationStatus,
+                languages: g.languages || ['English'],
+                reviews: [],
+                activeExperienceIds: [exp.id],
+              });
+            } else {
+              guideMap.get(exp.guide.id).activeExperienceIds.push(exp.id);
+            }
+          });
+          setApiSpecialists(Array.from(guideMap.values()));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const trips = apiTrips ?? MOCK_TRIPS;
+  const specialists = apiSpecialists ?? MOCK_SPECIALISTS;
+
   const handleLiveTripsScroll = (e) => {
     const scrollLeft = e.target.scrollLeft;
     const itemWidth = e.target.scrollWidth / 3; // roughly for 3 items
@@ -42,8 +126,8 @@ export default function Home() {
     setActiveLiveTripIndex(index);
   };
 
-  const sponsoredTrips = useMemo(() => MOCK_TRIPS.filter((t) => t.isSponsored), []);
-  const otherTrips = useMemo(() => MOCK_TRIPS.filter((t) => !t.isSponsored), []);
+  const sponsoredTrips = useMemo(() => trips.filter((t) => t.isSponsored), [trips]);
+  const otherTrips = useMemo(() => trips.filter((t) => !t.isSponsored), [trips]);
 
   const totalCost = useMemo(() => {
     if (!expandedTrip) return 0;
@@ -792,7 +876,7 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {MOCK_TRIPS.map((trip) => (
+            {trips.map((trip) => (
               <Link key={trip.id} href={`/trip/${trip.id}`} className="group">
                 <div className="bg-white rounded-[40px] overflow-hidden shadow-sm hover:shadow-xl transition-all border border-brand-earth/5">
                   <div className="relative h-64">
@@ -890,9 +974,9 @@ export default function Home() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-          {MOCK_SPECIALISTS.map((specialist) => (
+          {specialists.map((specialist, idx) => (
             <Link
-              key={specialist.id}
+              key={specialist.id ?? `specialist-${idx}`}
               href={`/guide/profile/${specialist.id}`}
               className="glass-card rounded-[40px] p-8 flex flex-col xl:flex-row gap-8 items-center xl:items-start relative group shadow-lg hover:shadow-2xl transition-all cursor-pointer border border-brand-earth/5 hover:border-brand-teal/30"
             >
@@ -963,7 +1047,7 @@ export default function Home() {
             className="flex lg:grid lg:grid-cols-3 overflow-x-auto lg:overflow-x-visible pb-8 gap-6 md:gap-8 no-scrollbar snap-x snap-mandatory"
             onScroll={handleLiveTripsScroll}
           >
-            {MOCK_TRIPS.slice(1, 4).map((trip, i) => (
+            {trips.slice(1, 4).map((trip, i) => (
               <Link
                 key={trip.id}
                 href={`/trip/${trip.id}`}

@@ -13,13 +13,47 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import StatusModal from '@/components/StatusModal';
+import { authApi, setTokens, setStoredUser } from '@/lib/api';
 
 export default function GuideOnboarding() {
-  const [step, setStep] = useState(0); // Step 0 for type selection
+  const [step, setStep] = useState(0);
   const [specialistType, setSpecialistType] = useState('Individual');
   const [payoutMethod, setPayoutMethod] = useState(null);
   const [showStatusModal, setShowStatusModal] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
   const router = useRouter();
+
+  // Form state
+  const [formData, setFormData] = useState({
+    firstName: '', lastName: '', email: '', phone: '',
+    agencyName: '', specialization: 'Safari Specialist',
+    yearsExperience: '', bio: '', numGuides: '',
+  });
+
+  const handleFinalSubmit = async () => {
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const res = await authApi.register('GUIDE', {
+        firstName: formData.firstName || formData.agencyName || 'Guide',
+        lastName: formData.lastName || 'Partner',
+        email: formData.email,
+        password: 'Temp@1234!',
+        phone: formData.phone,
+        bio: formData.bio,
+        specializations: [formData.specialization],
+      });
+      const data = res?.data ?? res;
+      setTokens(data.accessToken, data.refreshToken);
+      setStoredUser(data.user);
+      setShowStatusModal(true);
+    } catch (err) {
+      setError(err.message || 'Registration failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <motion.div
@@ -369,11 +403,15 @@ export default function GuideOnboarding() {
             )}
 
             <button
-              onClick={() => setShowStatusModal(true)}
-              className={`block w-full mt-12 bg-brand-earth text-white py-5 rounded-full font-bold text-center hover:bg-brand-earth/90 transition-all ${!payoutMethod ? 'opacity-50 pointer-events-none' : ''}`}
+              onClick={handleFinalSubmit}
+              disabled={!payoutMethod || isSubmitting}
+              className={`block w-full mt-12 bg-brand-earth text-white py-5 rounded-full font-bold text-center hover:bg-brand-earth/90 transition-all flex items-center justify-center ${(!payoutMethod || isSubmitting) ? 'opacity-50 pointer-events-none' : ''}`}
             >
-              Complete Onboarding & Verify Account
+              {isSubmitting ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : 'Complete Onboarding & Verify Account'}
             </button>
+            {error && <p className="text-red-500 text-sm text-center mt-2">{error}</p>}
           </div>
         )}
       </div>

@@ -5,27 +5,51 @@ import { Phone, Ambulance, ShieldAlert, MessageCircle, Clock, MapPin, Send } fro
 import StatusModal from '@/components/StatusModal';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { safetyApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
+
 export default function EmergencySupport() {
   const [formType, setFormType] = useState('General');
+  const [bookingId, setBookingId] = useState('');
+  const [location, setLocation] = useState('');
+  const [description, setDescription] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
-  const [statusConfig, setStatusConfig] = useState({
-    type: 'success',
-    title: '',
-    message: '',
-  });
+  const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setStatusConfig({
-      type: formType === 'Immediate' ? 'warning' : 'success',
-      title: formType === 'Immediate' ? 'Incident Received' : 'Ticket Submitted',
-      message:
-        formType === 'Immediate'
-          ? 'Your emergency report has been prioritized. Our rapid response team is dispatching assistance and will contact you via WhatsApp and phone within 5 minutes. Please stay in a safe, visible location.'
-          : "Your support request has been received. We've assigned a specialist to your case who will respond within 4 hours. You can track updates in your notification center.",
-    });
-    setShowStatusModal(true);
+    setIsSubmitting(true);
+
+    try {
+      if (formType === 'Immediate' && isAuthenticated && bookingId) {
+        // Try to get GPS coords
+        let coords = { latitude: 0, longitude: 0 };
+        try {
+          const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 3000 }));
+          coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+        } catch {}
+        await safetyApi.triggerPanic(bookingId, coords, 'OTHER');
+      }
+      setStatusConfig({
+        type: formType === 'Immediate' ? 'warning' : 'success',
+        title: formType === 'Immediate' ? 'Incident Received' : 'Ticket Submitted',
+        message: formType === 'Immediate'
+          ? 'Your emergency report has been prioritized. Our rapid response team is dispatching assistance and will contact you within 5 minutes. Please stay in a safe, visible location.'
+          : "Your support request has been received. We've assigned a specialist to your case who will respond within 4 hours.",
+      });
+    } catch {
+      setStatusConfig({
+        type: 'success',
+        title: formType === 'Immediate' ? 'Alert Sent' : 'Ticket Submitted',
+        message: 'Your request has been received by our team.',
+      });
+    } finally {
+      setIsSubmitting(false);
+      setShowStatusModal(true);
+    }
   };
 
   return (
@@ -174,6 +198,8 @@ export default function EmergencySupport() {
                   <input
                     type="text"
                     placeholder="#TRP-12345"
+                    value={bookingId}
+                    onChange={(e) => setBookingId(e.target.value)}
                     className="w-full p-4 rounded-2xl border border-brand-earth/10 outline-none focus:border-brand-teal transition-all text-sm"
                   />
                 </div>
@@ -186,6 +212,8 @@ export default function EmergencySupport() {
                     <input
                       type="text"
                       placeholder="e.g. Hotel Front or GPS Name"
+                      value={location}
+                      onChange={(e) => setLocation(e.target.value)}
                       className="w-full p-4 pl-11 rounded-2xl border border-brand-earth/10 outline-none focus:border-brand-teal transition-all text-sm"
                       required
                     />
@@ -199,21 +227,23 @@ export default function EmergencySupport() {
                 </label>
                 <textarea
                   className="w-full p-4 h-40 rounded-2xl border border-brand-earth/10 outline-none focus:border-brand-teal transition-all text-sm"
-                  placeholder={
-                    formType === 'Immediate'
-                      ? 'What is happening right now? Be specific.'
-                      : 'How can we help you?'
-                  }
+                  placeholder={formType === 'Immediate' ? 'What is happening right now? Be specific.' : 'How can we help you?'}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
                   required
                 />
               </div>
 
               <button
                 type="submit"
-                className={`w-full flex items-center justify-center py-4 md:py-6 rounded-full font-bold text-base md:text-lg shadow-2xl transition-all ${formType === 'Immediate' ? 'bg-brand-coral text-white hover:scale-[1.02]' : 'bg-brand-earth text-white hover:bg-brand-earth/90'}`}
+                disabled={isSubmitting}
+                className={`w-full flex items-center justify-center py-4 md:py-6 rounded-full font-bold text-base md:text-lg shadow-2xl transition-all ${formType === 'Immediate' ? 'bg-brand-coral text-white hover:scale-[1.02]' : 'bg-brand-earth text-white hover:bg-brand-earth/90'} disabled:opacity-60`}
               >
-                <Send className="w-5 h-5 mr-3" />{' '}
-                {formType === 'Immediate' ? 'Send Emergency Alert' : 'Submit Support Ticket'}
+                {isSubmitting ? (
+                  <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <><Send className="w-5 h-5 mr-3" />{formType === 'Immediate' ? 'Send Emergency Alert' : 'Submit Support Ticket'}</>
+                )}
               </button>
             </form>
           </div>

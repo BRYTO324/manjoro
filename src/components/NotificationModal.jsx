@@ -10,7 +10,7 @@ const NotificationModal = ({
   title,
   message,
   actionText = 'Understood',
-}) => {
+}) => {vb
   return (
     <AnimatePresence>
       {isOpen && (

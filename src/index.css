@@ -1,6 +1,9 @@
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@100;200;300;400;500;600;700;800;900&display=swap');
 @import "tailwindcss";
 
+/* Ensure Tailwind v4 scans admin panel files */
+@source "../admin/**/*.{jsx,js,tsx,ts}";
+
 @theme {
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Outfit", sans-serif;
@@ -11,6 +14,16 @@
   --color-brand-coral: #fb5607;
   --color-brand-warm: #f8fbff; /* Slightly cleaner light blue */
   --color-brand-twitter: #1DA1F2;
+
+  /* Admin panel color aliases (used by admin components without brand- prefix) */
+  --color-earth: #023e8a;
+  --color-primary: #023e8a;
+  --color-brand: #fb8500;
+  --color-saffron: #fb8500;
+  --color-coral: #fb5607;
+  --color-success: #80b918;
+  --color-alert: #fb5607;
+  --color-warm: #f0faff;
   
   --shadow-premium: 0 20px 40px -15px rgba(2, 62, 138, 0.15);
   --shadow-inner: inset 0 2px 4px 0 rgba(0, 0, 0, 0.05);

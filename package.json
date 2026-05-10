@@ -1,18 +1,23 @@
 {
-  "name": "react-example",
+  "name": "manjaro-platform",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "dev:all": "concurrently --kill-others-on-fail -n \"backend,frontend\" -c \"cyan,green\" \"npm run dev:backend\" \"npm run dev:user\"",
+    "dev:backend": "cd manjaro-backend && npm run dev",
+    "dev:user": "next dev -p 3000",
+    "dev:admin": "cd Manjaro-Admin-Panel-main && npm run dev"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",
     "@tailwindcss/postcss": "^4.0.0",
     "clsx": "^2.1.1",
+    "concurrently": "^9.1.2",
     "date-fns": "^4.1.0",
     "firebase": "^12.12.1",
     "lucide-react": "^0.546.0",
@@ -21,6 +26,8 @@
     "next": "^15.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-is": "19.2.6",
+    "recharts": "3.8.1",
     "tailwind-merge": "^3.5.0"
   },
   "devDependencies": {

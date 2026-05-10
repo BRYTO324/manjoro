@@ -18,17 +18,27 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../contexts/AuthContext';
 import NotificationCenter from './NotificationCenter';
-import { MOCK_NOTIFICATIONS } from '../mockData';
-
-const COUNTRIES = []; // Placeholder or just remove
+import { usersApi } from '@/lib/api';
+import { useEffect, useState as useStateHook } from 'react';
 
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
   const { user, isAuthenticated, logout, openAuthModal } = useAuth();
 
-  const unreadNotifications = MOCK_NOTIFICATIONS.filter((n) => !n.isRead).length;
+  useEffect(() => {
+    if (!isAuthenticated) { setUnreadCount(0); return; }
+    usersApi.getNotifications({ limit: '50' })
+      .then((res) => {
+        const items = res?.data?.notifications ?? res?.data ?? [];
+        setUnreadCount(Array.isArray(items) ? items.filter((n) => !n.isRead).length : 0);
+      })
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  const unreadNotifications = unreadCount;
 
   return (
     <nav className="sticky top-0 z-50 bg-brand-warm/90 backdrop-blur-md border-b border-brand-earth/10">
@@ -79,9 +89,9 @@ export default function Navbar() {
                   onClick={() => setShowUserMenu(!showUserMenu)}
                   className="flex items-center space-x-2 p-1 pl-3 bg-white border border-brand-earth/10 rounded-full hover:shadow-md transition-all cursor-pointer"
                 >
-                  <span className="text-xs font-bold">{user?.name.split(' ')[0]}</span>
+                  <span className="text-xs font-bold">{(user?.firstName || user?.name || 'Me')}</span>
                   <img
-                    src={user?.profilePhoto || 'https://picsum.photos/seed/user/100/100'}
+                    src={user?.avatarUrl || user?.profilePhoto || 'https://picsum.photos/seed/user/100/100'}
                     className="w-8 h-8 rounded-full border border-brand-earth/5"
                     alt="profile"
                   />
@@ -203,10 +213,12 @@ export default function Navbar() {
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
             className="md:hidden bg-brand-warm border-t border-brand-earth/10 overflow-hidden shadow-xl"
+            style={{ overflow: 'hidden' }}
           >
             <div className="px-6 py-3 flex flex-col space-y-4">
               <Link href="/" onClick={() => setIsOpen(false)} className="text-xl font-serif py-2 border-b border-brand-earth/5">

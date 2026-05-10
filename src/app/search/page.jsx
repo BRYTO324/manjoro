@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   MapPin,
@@ -16,17 +16,19 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { MOCK_TRIPS, MOCK_SPECIALISTS } from '@/mockData';
+import { searchApi } from '@/lib/api';
 
 export default function SearchResults() {
   const location = usePathname();
   const router = useRouter();
-  const searchParams = new URLSearchParams(location.search);
+  const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const initialCategory = searchParams.get('category') || 'All';
   const initialSearch = searchParams.get('q') || '';
 
   const [view, setView] = useState('grid');
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [apiTrips, setApiTrips] = useState(null); // null = not yet fetched
   const [activeFilters, setActiveFilters] = useState({
     experienceType: initialCategory,
     guideType: 'All',
@@ -35,6 +37,41 @@ export default function SearchResults() {
     mode: 'All',
     keyword: initialSearch,
   });
+
+  // Fetch from API when filters change
+  useEffect(() => {
+    setIsLoading(true);
+    const params = {};
+    if (activeFilters.keyword) params.q = activeFilters.keyword;
+    if (activeFilters.experienceType !== 'All') params.category = activeFilters.experienceType;
+    if (activeFilters.priceRange[1] < 5000000) params.priceMax = String(activeFilters.priceRange[1]);
+
+    searchApi.searchExperiences(params)
+      .then((res) => {
+        const raw = res?.data?.items ?? res?.data?.experiences ?? res?.data ?? res?.experiences ?? res;
+        const normalized = Array.isArray(raw) ? raw.map((exp) => ({
+          ...exp,
+          coverImage: exp.coverImageUrl || `https://picsum.photos/seed/${exp.id}/800/600`,
+          price: {
+            local: Number(exp.basePrice),
+            usd: Number(exp.basePrice) / 1500,
+            currency: exp.currency || 'NGN',
+          },
+          location: {
+            city: exp.locationName || exp.locationAddress?.split(',')[0] || '—',
+            country: exp.locationAddress?.split(',').pop()?.trim() || '—',
+          },
+          experienceType: exp.category,
+          rating: exp.rating || 0,
+        })) : null;
+        setApiTrips(Array.isArray(normalized) ? normalized : null);
+      })
+      .catch(() => setApiTrips(null))
+      .finally(() => setIsLoading(false));
+  }, [activeFilters.keyword, activeFilters.experienceType, activeFilters.priceRange[1]]);
+
+  // Use API data if available, fall back to mock
+  const sourceTrips = apiTrips ?? [];
 
   const experienceTypes = [
     'All',
@@ -63,33 +100,24 @@ export default function SearchResults() {
   const modes = ['All', 'Open Registration', 'On Demand Request'];
 
   const filteredTrips = useMemo(() => {
-    return MOCK_TRIPS.filter((trip) => {
+    return sourceTrips.filter((trip) => {
       const matchKeyword =
         activeFilters.keyword === '' ||
-        trip.title.toLowerCase().includes(activeFilters.keyword.toLowerCase()) ||
-        trip.location.city.toLowerCase().includes(activeFilters.keyword.toLowerCase());
+        trip.title?.toLowerCase().includes(activeFilters.keyword.toLowerCase()) ||
+        trip.location?.city?.toLowerCase().includes(activeFilters.keyword.toLowerCase()) ||
+        trip.location?.address?.toLowerCase().includes(activeFilters.keyword.toLowerCase());
 
       const matchType =
         activeFilters.experienceType === 'All' ||
-        trip.experienceType === activeFilters.experienceType;
-      const matchPrice =
-        trip.price.local >= activeFilters.priceRange[0] &&
-        trip.price.local <= activeFilters.priceRange[1];
+        trip.experienceType === activeFilters.experienceType ||
+        trip.category === activeFilters.experienceType;
 
-      const guide = MOCK_SPECIALISTS.find((g) => g.specialization.includes(trip.experienceType));
-      const matchGuide =
-        activeFilters.guideType === 'All' || (guide && guide.type === activeFilters.guideType);
+      const price = trip.price?.local ?? trip.price ?? 0;
+      const matchPrice = price >= activeFilters.priceRange[0] && price <= activeFilters.priceRange[1];
 
-      // Since MOCK_TRIPS doesn't have activities field, we'll simulate or skip if empty
-      // In real app, we'd check if trip.activities includes any count from activeFilters.activities
-      const matchActivities = activeFilters.activities.length === 0 || true; // Simulation
-
-      // Similarly for mode
-      const matchMode = activeFilters.mode === 'All' || true; // Simulation
-
-      return matchKeyword && matchType && matchPrice && matchGuide && matchActivities && matchMode;
+      return matchKeyword && matchType && matchPrice;
     });
-  }, [activeFilters]);
+  }, [sourceTrips, activeFilters]);
 
   const clearFilters = () => {
     setActiveFilters({
@@ -110,7 +138,7 @@ export default function SearchResults() {
             Explore Adventures
           </h1>
           <p className="text-brand-earth/60 font-medium text-sm md:text-base">
-            Found {filteredTrips.length} experiences matching your search.
+            {isLoading ? 'Searching...' : `Found ${filteredTrips.length} experiences matching your search.`}
           </p>
         </div>
 
@@ -362,7 +390,7 @@ export default function SearchResults() {
                         </span>
                         <div className="flex items-baseline space-x-1">
                           <span className="text-xl md:text-2xl font-serif text-brand-earth italic">
-                            TSh {trip.price.toLocaleString()}
+                            {trip.price?.currency || 'TSh'} {(trip.price?.local ?? trip.price ?? 0).toLocaleString()}
                           </span>
                         </div>
                       </div>

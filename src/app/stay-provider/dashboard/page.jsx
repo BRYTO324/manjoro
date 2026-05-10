@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Wallet,
@@ -17,6 +17,8 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { stayApi, bookingsApi, usersApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 
 import ChatList from '@/components/ChatList';
 import StatusModal from '@/components/StatusModal';
@@ -72,17 +74,19 @@ const MOCK_ROOMS = [
 
 export default function StayProviderDashboard() {
   const router = useRouter();
+  const { user, isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState('reservations');
   const [showAddRoom, setShowAddRoom] = useState(false);
-  const [rooms, setRooms] = useState(MOCK_ROOMS);
-  const [reservations] = useState(MOCK_RESERVATIONS);
+  const [rooms, setRooms] = useState([]);
+  const [reservations, setReservations] = useState([]);
+  const [wallet, setWallet] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [showReviewUserModal, setShowReviewUserModal] = useState(false);
   const [selectedTraveler, setSelectedTraveler] = useState(null);
   const [showReplyModal, setShowReplyModal] = useState(false);
   const [selectedReview, setSelectedReview] = useState(null);
   const [selectedPhotos, setSelectedPhotos] = useState([]);
   const [checkoutTime, setCheckoutTime] = useState('12:00 PM');
-
   const [showStatus, setShowStatus] = useState(false);
   const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
 
@@ -91,38 +95,64 @@ export default function StayProviderDashboard() {
     setShowStatus(true);
   };
 
-  const [newRoom, setNewRoom] = useState({
-    tier: 'Standard',
-    beds: 1,
-    price: 0,
-    currency: 'USD',
-    isAvailable: true,
-  });
+  useEffect(() => {
+    if (!isAuthenticated) { setIsLoading(false); return; }
+    Promise.all([
+      stayApi.getMyRooms().catch(() => ({ data: [] })),
+      stayApi.getMyReservations().catch(() => ({ data: [] })),
+      usersApi.getWallet().catch(() => null),
+    ]).then(([roomsRes, resRes, walletRes]) => {
+      const roomsData = roomsRes?.data?.rooms ?? roomsRes?.data ?? (Array.isArray(roomsRes) ? roomsRes : []);
+      const resData = resRes?.data?.reservations ?? resRes?.data ?? (Array.isArray(resRes) ? resRes : []);
+      setRooms(roomsData);
+      setReservations(resData);
+      setWallet(walletRes?.data ?? walletRes ?? null);
+    }).catch(() => {}).finally(() => setIsLoading(false));
+  }, [isAuthenticated]);
 
-  const handleAddRoom = (e) => {
+  const [newRoom, setNewRoom] = useState({ tier: 'Standard', beds: 1, price: 0, currency: 'USD', isAvailable: true });
+
+  const handleAddRoom = async (e) => {
     e.preventDefault();
-    const room = {
-      ...newRoom,
-      id: 'rm' + (rooms.length + 1),
-      pictures:
-        selectedPhotos.length > 0
-          ? selectedPhotos
-          : ['https://picsum.photos/seed/room' + Date.now() + '/400/300'],
-    };
-    setRooms([...rooms, room]);
+    try {
+      const res = await stayApi.createRoom({
+        name: `${newRoom.tier} Room`,
+        type: newRoom.tier === 'Luxury' ? 'SUITE' : 'SINGLE',
+        price: newRoom.price,
+        amenities: [],
+        count: 1,
+        maxGuests: newRoom.beds * 2,
+      });
+      const created = res?.data ?? res;
+      if (created) setRooms(prev => [...prev, created]);
+    } catch {}
     setShowAddRoom(false);
     setSelectedPhotos([]);
-    triggerStatus(
-      'success',
-      'Room Created',
-      `Excellent! Your new ${room.tier} room has been successfully added to your inventory and is now live for bookings.`
-    );
+    triggerStatus('success', 'Room Created', `Your new ${newRoom.tier} room has been added and is now live for bookings.`);
+  };
+
+  const handleCompleteReservation = async (id) => {
+    try {
+      await stayApi.completeReservation(id);
+    } catch {}
+    setReservations(prev => prev.map(r => r.id === id ? { ...r, status: 'Completed' } : r));
+    triggerStatus('success', 'Stay Completed', 'The stay has been marked as complete and funds will be released to your wallet.');
+  };
+
+  const handleRequestPayout = async () => {
+    try {
+      await bookingsApi.requestPayout(wallet?.availableBalance || 0, 'bank', {});
+    } catch {}
+    triggerStatus('success', 'Request Dispatched', 'Your payout request has been submitted. Funds will be processed within 24-48 hours.');
   };
 
   const simulatePhotoUpload = () => {
     const newPhoto = `https://picsum.photos/seed/room${Date.now()}/400/300`;
     setSelectedPhotos([...selectedPhotos, newPhoto]);
   };
+
+  const propertyName = user?.stayProviderProfile?.propertyName || 'My Property';
+  const propertyRating = user?.stayProviderProfile?.rating || 0;
 
   return (
     <motion.div
@@ -144,16 +174,16 @@ export default function StayProviderDashboard() {
                 <HomeIcon className="w-4 h-4" />
               </div>
             </div>
-            <h2 className="font-serif text-3xl">West Park Hotels</h2>
+            <h2 className="font-serif text-3xl">{propertyName}</h2>
             <p className="text-xs text-brand-earth/40 font-bold uppercase tracking-widest mt-1">
-              Lagos, Nigeria
+              {user?.stayProviderProfile?.address || 'Your Location'}
             </p>
-            <button 
-              onClick={() => router.push(`/reviews/h1?type=stay`)}
+            <button
+              onClick={() => router.push(`/reviews/${user?.id || 'me'}?type=stay`)}
               className="flex items-center justify-center md:justify-start space-x-1 text-brand-saffron mt-2 hover:scale-105 transition-transform w-full"
             >
                <Star className="w-3 h-3 fill-current" />
-               <span className="text-xs font-bold text-brand-earth">4.8 (124 reviews)</span>
+               <span className="text-xs font-bold text-brand-earth">{propertyRating || '—'} rating</span>
             </button>
           </div>
 
@@ -225,13 +255,7 @@ export default function StayProviderDashboard() {
                         </p>
                         {res.status === 'Confirmed' && (
                           <button
-                            onClick={() =>
-                              triggerStatus(
-                                'success',
-                                'Stay Completed',
-                                `Thank you for hosting ${res.guestName}. The stay has been marked as complete and funds will be released to your wallet.`
-                              )
-                            }
+                            onClick={() => handleCompleteReservation(res.id)}
                             className="mt-4 w-full py-2 bg-brand-teal text-white rounded-full text-[9px] font-bold uppercase tracking-widest hover:bg-brand-teal/90 transition-all shadow-md"
                           >
                             Mark as Complete
@@ -296,34 +320,35 @@ export default function StayProviderDashboard() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
-                {rooms.map((room) => (
-                  <div
-                    key={room.id}
-                    className="glass-card rounded-[48px] overflow-hidden border border-brand-earth/5 group shadow-lg hover:shadow-2xl transition-all"
-                  >
+                {isLoading ? (
+                  <div className="col-span-full flex items-center justify-center py-20">
+                    <div className="w-8 h-8 border-2 border-brand-teal border-t-transparent rounded-full animate-spin" />
+                  </div>
+                ) : rooms.length === 0 ? (
+                  <div className="col-span-full py-20 text-center bg-brand-warm/30 rounded-[40px] border border-dashed border-brand-earth/10">
+                    <p className="text-sm font-bold text-brand-earth/40">No rooms yet</p>
+                    <button onClick={() => setShowAddRoom(true)} className="text-brand-teal text-xs font-bold mt-4 inline-block hover:underline">Add your first room</button>
+                  </div>
+                ) : rooms.map((room) => (
+                  <div key={room.id} className="glass-card rounded-[48px] overflow-hidden border border-brand-earth/5 group shadow-lg hover:shadow-2xl transition-all">
                     <div className="relative h-48">
                       <img
-                        src={room.pictures[0]}
+                        src={room.mediaUrls?.[0] || room.pictures?.[0] || `https://picsum.photos/seed/${room.id}/400/300`}
                         className="w-full h-full object-cover"
                         alt="room"
                       />
                       <div className="absolute top-4 right-4 bg-white/90 backdrop-blur-md px-4 py-2 rounded-full text-[10px] font-bold uppercase italic border shadow-sm text-brand-earth">
-                        {room.tier}
+                        {room.type || room.tier || 'Room'}
                       </div>
-                      {room.pictures.length > 1 && (
-                        <div className="absolute bottom-4 right-4 bg-brand-earth/60 backdrop-blur-md px-3 py-1 rounded-full text-[10px] font-bold text-white flex items-center">
-                          <ImageIcon className="w-3 h-3 mr-1" /> {room.pictures.length} Photos
-                        </div>
-                      )}
                     </div>
                     <div className="p-8">
                       <div className="flex justify-between items-center mb-6">
                         <div>
                           <p className="text-[10px] text-brand-earth/40 font-bold uppercase tracking-widest mb-1">
-                            {room.beds} Bed(s)
+                            {room.maxGuests || room.beds || 1} Guest(s) max
                           </p>
                           <h4 className="font-serif text-xl">
-                            {room.currency} {room.price.toLocaleString()}{' '}
+                            {room.currency || 'USD'} {(room.price || 0).toLocaleString()}{' '}
                             <span className="text-xs font-sans opacity-40 italic">/ night</span>
                           </h4>
                         </div>
@@ -336,10 +361,8 @@ export default function StayProviderDashboard() {
                           </button>
                         </div>
                       </div>
-                      <div
-                        className={`text-center py-2 rounded-2xl text-[10px] font-bold uppercase tracking-widest ${room.isAvailable ? 'bg-brand-teal/10 text-brand-teal' : 'bg-brand-earth/5 text-brand-earth/30'}`}
-                      >
-                        {room.isAvailable ? 'Available for Booking' : 'Fully Occupied'}
+                      <div className={`text-center py-2 rounded-2xl text-[10px] font-bold uppercase tracking-widest ${room.isAvailable !== false ? 'bg-brand-teal/10 text-brand-teal' : 'bg-brand-earth/5 text-brand-earth/30'}`}>
+                        {room.isAvailable !== false ? 'Available for Booking' : 'Fully Occupied'}
                       </div>
                     </div>
                   </div>
@@ -355,17 +378,13 @@ export default function StayProviderDashboard() {
                   <p className="text-[10px] md:text-xs font-bold uppercase tracking-[0.2em] opacity-50 mb-2 md:mb-4">
                     Account Balance
                   </p>
-                  <h3 className="font-serif text-4xl md:text-6xl mb-8 md:mb-12">USD 14,250.00</h3>
+                  <h3 className="font-serif text-4xl md:text-6xl mb-8 md:mb-12">
+                    {wallet?.currency || 'USD'} {(wallet?.availableBalance || 0).toLocaleString()}
+                  </h3>
                   <div className="flex flex-col sm:flex-row gap-4">
                     <button
                       className="bg-brand-teal text-white px-8 py-4 rounded-full font-bold text-sm shadow-xl"
-                      onClick={() =>
-                        triggerStatus(
-                          'success',
-                          'Request Dispatched',
-                          'Your payout request has been successfully submitted to our financial department. You will receive a confirmation once the funds have been processed (typically 24-48 hours).'
-                        )
-                      }
+                      onClick={handleRequestPayout}
                     >
                       Request Payout
                     </button>

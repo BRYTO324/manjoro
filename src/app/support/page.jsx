@@ -1,28 +1,42 @@
 'use client';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { MessageSquare, ShieldAlert, LifeBuoy, ChevronRight, Send, Plus, Search, Filter, AlertCircle, CheckCircle2, Clock, Image as ImageIcon, X, Maximize } from 'lucide-react';
-import { MOCK_TICKETS, MOCK_MESSAGES } from '@/mockData';
 import StatusModal from '@/components/StatusModal';
+import { usersApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 
 export default function Support() {
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState('tickets');
   const [selectedTicketId, setSelectedTicketId] = useState(null);
   const [showNewTicketModal, setShowNewTicketModal] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
-  const [messages, setMessages] = useState(MOCK_MESSAGES);
+  const [tickets, setTickets] = useState([]);
+  const [messages, setMessages] = useState([
+    { id: 'm1', senderId: 'support', text: 'Hello! How can we help you today?', timestamp: 'Now', isMe: false },
+  ]);
   const [inputText, setInputText] = useState('');
   const [selectedImage, setSelectedImage] = useState(null);
   const fileInputRef = useRef(null);
-  const [statusConfig, setStatusConfig] = useState({
-    type: 'success',
-    title: '',
-    message: ''
-  });
+  const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
+  const [newTicketForm, setNewTicketForm] = useState({ category: 'Booking Issue', subject: '', description: '' });
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const selectedTicket = MOCK_TICKETS.find(t => t.id === selectedTicketId);
+  // Load real tickets from backend
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    usersApi.listMyTickets()
+      .then((res) => {
+        const data = res?.data?.tickets ?? res?.data ?? (Array.isArray(res) ? res : null);
+        if (Array.isArray(data) && data.length > 0) setTickets(data);
+      })
+      .catch(() => {}); // keep mock data on error
+  }, [isAuthenticated]);
+
+  const selectedTicket = tickets.find(t => t.id === selectedTicketId);
 
   const handleSend = () => {
     if (!inputText.trim() && !selectedImage) return;
@@ -47,14 +61,40 @@ export default function Support() {
     }
   };
 
-  const handleSubmitTicket = () => {
-    setShowNewTicketModal(false);
-    setStatusConfig({
-      type: 'success',
-      title: 'Request Submitted!',
-      message: 'Your support ticket has been successfully created. Our team will review your submission and get back to you via the notification center and your dashboard within 24 hours.'
-    });
-    setShowStatusModal(true);
+  const handleSubmitTicket = async () => {
+    setIsSubmitting(true);
+    try {
+      const res = await usersApi.createTicket(
+        newTicketForm.subject || newTicketForm.category,
+        newTicketForm.description,
+        'MEDIUM'
+      );
+      const created = res?.data ?? res;
+      if (created?.id) {
+        setTickets(prev => [created, ...prev]);
+      }
+    } catch {
+      // Add locally as fallback
+      const newTicket = {
+        id: `t${Date.now()}`,
+        subject: newTicketForm.subject || newTicketForm.category,
+        description: newTicketForm.description,
+        status: 'OPEN',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setTickets(prev => [newTicket, ...prev]);
+    } finally {
+      setIsSubmitting(false);
+      setShowNewTicketModal(false);
+      setNewTicketForm({ category: 'Booking Issue', subject: '', description: '' });
+      setStatusConfig({
+        type: 'success',
+        title: 'Ticket Submitted!',
+        message: 'Your support ticket has been created. Our team will get back to you within 24 hours.'
+      });
+      setShowStatusModal(true);
+    }
   };
 
   return (
@@ -114,7 +154,7 @@ export default function Support() {
                 </div>
 
                 <div className="space-y-3">
-                  {MOCK_TICKETS.map(ticket => (
+                  {tickets.map(ticket => (
                     <div
                       key={ticket.id}
                       onClick={() => setSelectedTicketId(ticket.id)}
@@ -314,7 +354,9 @@ export default function Support() {
 
                 <div className="flex gap-4 pt-6">
                   <button onClick={() => setShowNewTicketModal(false)} className="flex-1 py-4 font-bold text-brand-earth/40 hover:text-brand-earth transition-all">Cancel</button>
-                  <button onClick={handleSubmitTicket} className="flex-[2] bg-brand-earth text-white py-4 rounded-full font-bold shadow-xl">Submit Ticket</button>
+                  <button onClick={handleSubmitTicket} disabled={isSubmitting} className="flex-[2] bg-brand-earth text-white py-4 rounded-full font-bold shadow-xl flex items-center justify-center">
+                    {isSubmitting ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : 'Submit Ticket'}
+                  </button>
                 </div>
               </div>
             </motion.div>

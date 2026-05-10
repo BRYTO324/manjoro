@@ -21,45 +21,32 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, usePathname } from 'next/navigation';
-import { MOCK_TRIPS } from '@/mockData';
 import StatusModal from '@/components/StatusModal';
+import { guideApi, searchApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 
 export default function CreateExperience() {
   const { id } = useParams();
   const router = useRouter();
   const location = usePathname();
+  const { isAuthenticated } = useAuth();
   const [step, setStep] = useState(1);
   const [isPromoted, setIsPromoted] = useState(false);
   const [showStatus, setShowStatus] = useState(false);
   const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [price, setPrice] = useState('');
+  const [maxParticipants, setMaxParticipants] = useState(12);
 
-  const triggerStatus = (type, title, message) => {
-    setStatusConfig({ type, title, message });
-    setShowStatus(true);
-  };
-
-  // States for details
+  // Form state
   const [title, setTitle] = useState('');
   const [cityLocation, setCityLocation] = useState('');
   const [description, setDescription] = useState('');
-  const currentExperienceTypes = [
-    'Adventure',
-    'Excursion',
-    'Pilgrimage',
-    'Research',
-    'Educational',
-    'Cultural',
-    'Others',
-  ];
+  const currentExperienceTypes = ['Adventure','Excursion','Pilgrimage','Research','Educational','Cultural','Others'];
   const [experienceType, setExperienceType] = useState('Adventure');
-  const [foodPackages, setFoodPackages] = useState([
-    { id: '1', name: 'Standard Breakfast', price: 0, isIncluded: true },
-  ]);
-  const [activities, setActivities] = useState([
-    { id: '1', name: 'City Walk', description: 'Explore local markets' },
-  ]);
+  const [foodPackages, setFoodPackages] = useState([{ id: '1', name: 'Standard Breakfast', price: 0, isIncluded: true }]);
+  const [activities, setActivities] = useState([{ id: '1', name: 'City Walk', description: 'Explore local markets' }]);
   const [itinerary, setItinerary] = useState(['Day 1: Arrival and orientation']);
-
   const [groupType, setGroupType] = useState('Individual Travelers');
   const [duration, setDuration] = useState('5 Days');
   const [difficulty, setDifficulty] = useState('Moderate');
@@ -73,56 +60,95 @@ export default function CreateExperience() {
   const [isSpecificDate, setIsSpecificDate] = useState(true);
   const [requiredEquipment, setRequiredEquipment] = useState(['Hiking Boots', 'Water Bottle']);
   const [transportMeans, setTransportMeans] = useState('Road');
-  const [emergencyProviders, setEmergencyProviders] = useState([
-    { id: '1', name: '', sector: 'Health', email: '', phone: '' },
-  ]);
+  const [emergencyProviders, setEmergencyProviders] = useState([{ id: '1', name: '', sector: 'Health', email: '', phone: '' }]);
+
+  const triggerStatus = (type, title, message) => {
+    setStatusConfig({ type, title, message });
+    setShowStatus(true);
+  };
+
+  const handlePublish = async () => {
+    setIsSubmitting(true);
+    try {
+      const locationParts = cityLocation.split(',');
+      const payload = {
+        title,
+        description: description || `${title} - an authentic local experience.`,
+        price: parseFloat(price) || 0,
+        duration: parseInt(duration) || 1,
+        category: experienceType,
+        maxParticipants,
+        location: {
+          lat: 1.2921,
+          lng: 36.8219,
+          address: cityLocation,
+        },
+        itinerary: itinerary.map((item, i) => ({
+          time: `Day ${i + 1}`,
+          activity: item,
+        })),
+        requiredEquipment,
+        emergencyProviders: emergencyProviders.filter(e => e.name && e.phone).map(e => ({
+          name: e.name,
+          phone: e.phone,
+          relationship: e.sector || 'Health',
+        })),
+        startDate: isSpecificDate && startDate ? `${startDate}T${startTime}:00Z` : undefined,
+        endDate: isSpecificDate && endDate ? `${endDate}T${endTime}:00Z` : undefined,
+      };
+
+      if (id) {
+        await guideApi.updateExperience(id, payload);
+      } else {
+        await guideApi.createExperience(payload);
+      }
+
+      triggerStatus(
+        'success',
+        id ? 'Update Successful' : 'Listing Published',
+        id
+          ? 'Your experience has been updated and remains live on the platform.'
+          : 'Your experience has been submitted for review. Our team will notify you once it goes live (usually within 12-24 hours).'
+      );
+    } catch (err) {
+      triggerStatus('failed', 'Submission Failed', err.message || 'Could not publish experience. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     if (id) {
-      const trip = MOCK_TRIPS.find((t) => t.id === id);
-      if (trip) {
-        setTitle(trip.title);
-        setCityLocation(`${trip.location.city}, ${trip.location.country}`);
-        setDescription(trip.description || '');
-        setExperienceType(trip.experienceType);
-        setGroupType(trip.groupType);
-        setDuration(trip.duration);
-        setDifficulty(trip.difficulty);
-        setRequiredEquipment(trip.requiredEquipment || []);
-        if (trip.startDate) {
-          const sd = new Date(trip.startDate);
-          setStartDate(sd.toISOString().split('T')[0]);
-          setStartTime(sd.toTimeString().split(' ')[0].substring(0, 5));
-          setIsSpecificDate(true);
-        } else {
-          setIsSpecificDate(false);
-        }
-        if (trip.endDate) {
-          const ed = new Date(trip.endDate);
-          setEndDate(ed.toISOString().split('T')[0]);
-          setEndTime(ed.toTimeString().split(' ')[0].substring(0, 5));
-        }
-        if (trip.bookingDeadline) {
-          const bd = new Date(trip.bookingDeadline);
-          setBookingDeadlineDate(bd.toISOString().split('T')[0]);
-          setBookingDeadlineTime(bd.toTimeString().split(' ')[0].substring(0, 5));
-        }
-        if (trip.transportMeans) {
-          setTransportMeans(trip.transportMeans);
-        }
-      }
+      searchApi.searchExperiences({ q: id })
+        .then((res) => {
+          const data = res?.data?.experiences ?? res?.data ?? [];
+          const exp = Array.isArray(data) ? data.find(e => e.id === id) : null;
+          if (exp) {
+            setTitle(exp.title || '');
+            setCityLocation(exp.location?.address || '');
+            setDescription(exp.description || '');
+            setExperienceType(exp.category || 'Adventure');
+            setPrice(String(exp.basePrice || exp.price || ''));
+            setMaxParticipants(exp.maxParticipants || 12);
+            setRequiredEquipment(exp.requiredEquipment || []);
+            if (exp.startDate) {
+              const sd = new Date(exp.startDate);
+              setStartDate(sd.toISOString().split('T')[0]);
+              setStartTime(sd.toTimeString().split(' ')[0].substring(0, 5));
+              setIsSpecificDate(true);
+            } else {
+              setIsSpecificDate(false);
+            }
+            if (exp.endDate) {
+              const ed = new Date(exp.endDate);
+              setEndDate(ed.toISOString().split('T')[0]);
+              setEndTime(ed.toTimeString().split(' ')[0].substring(0, 5));
+            }
+          }
+        })
+        .catch(() => {});
     }
   }, [id]);
-
-  const handlePublish = () => {
-    triggerStatus(
-      'success',
-      id ? 'Update Successful' : 'Listing Published',
-      id
-        ? 'Your experience has been updated and remains live on the platform.'
-        : 'Your experience has been successfully submitted for review. Our curation team will check the details and notify you once it goes live (usually within 12-24 hours).'
-    );
-  };
 
   const addFoodPackage = () => {
     setFoodPackages([
@@ -920,10 +946,17 @@ export default function CreateExperience() {
 
             <button
               onClick={handlePublish}
-              className="w-full bg-brand-teal text-white py-6 rounded-full font-bold text-xl shadow-2xl hover:scale-105 transition-all flex items-center justify-center"
+              disabled={isSubmitting}
+              className="w-full bg-brand-teal text-white py-6 rounded-full font-bold text-xl shadow-2xl hover:scale-105 transition-all flex items-center justify-center disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <CheckCircle className="w-6 h-6 mr-3" />
-              {id ? 'Update Experience Listing' : 'Launch Experience Now'}
+              {isSubmitting ? (
+                <div className="w-6 h-6 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <>
+                  <CheckCircle className="w-6 h-6 mr-3" />
+                  {id ? 'Update Experience Listing' : 'Launch Experience Now'}
+                </>
+              )}
             </button>
           </motion.div>
         )}

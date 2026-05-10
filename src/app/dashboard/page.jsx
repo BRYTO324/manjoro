@@ -1,13 +1,8 @@
 'use client';
 import { motion, AnimatePresence } from 'motion/react';
 
-import {
-  MOCK_TRIPS,
-  MOCK_PRIVATE_REQUESTS,
-  MOCK_SPECIALISTS,
-  MOCK_BOOKINGS,
-  MOCK_WISHLIST,
-} from '@/mockData';
+import { bookingsApi, chatApi, reviewsApi, usersApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import {
   Calendar,
   MapPin,
@@ -38,10 +33,15 @@ import StatusModal from '@/components/StatusModal';
 function DashboardContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { user, isAuthenticated } = useAuth();
   const initialTab = searchParams.get('tab') || 'trips';
   const [activeDashTab, setActiveDashTab] = useState(initialTab);
-  const [requests, setRequests] = useState(MOCK_PRIVATE_REQUESTS);
-  const [wishlist, setWishlist] = useState(MOCK_WISHLIST);
+  const [requests, setRequests] = useState([]);
+  const [wishlist, setWishlist] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [chatRooms, setChatRooms] = useState([]);
+  const [wallet, setWallet] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [showNegotiateModal, setShowNegotiateModal] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -53,7 +53,7 @@ function DashboardContent() {
   const [showBookingDetails, setShowBookingDetails] = useState(false);
 
   // Independent Partner Management State
-  const activeBooking = MOCK_BOOKINGS.find((b) => b.status === 'Active');
+  const activeBooking = bookings.find((b) => b.status === 'Active' || b.status === 'ACTIVE');
   const [fulfillmentStates, setFulfillmentStates] = useState(
     activeBooking?.fulfillment.map((f) => ({
       service: f.service,
@@ -68,6 +68,7 @@ function DashboardContent() {
   const [activePartnerToReview, setActivePartnerToReview] = useState(null);
   const [activePartnerToDispute, setActivePartnerToDispute] = useState(null);
   const [disputeMessage, setDisputeMessage] = useState('');
+  const [reviewComment, setReviewComment] = useState('');
   const [cancelType, setCancelType] = useState(null);
 
   // Status Modal State
@@ -82,7 +83,83 @@ function DashboardContent() {
     setStatusModal({ isOpen: true, type, title, message });
   };
 
-  const activeTrip = activeBooking ? MOCK_TRIPS.find((t) => t.id === activeBooking.tripId) : null;
+  // Fetch real data from API — re-runs when isAuthenticated changes OR when ?refresh param is present
+  const refreshParam = searchParams.get('refresh');
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    // Clean up the ?refresh param from the URL without triggering a re-render loop
+    if (refreshParam) {
+      router.replace('/dashboard', { scroll: false });
+    }
+    Promise.all([
+      bookingsApi.list().catch(() => ({ data: [] })),
+      chatApi.getRooms().catch(() => ({ data: [] })),
+      usersApi.getWallet().catch(() => null),
+    ]).then(([bookingsRes, roomsRes, walletRes]) => {
+      const bookingsData = Array.isArray(bookingsRes)
+        ? bookingsRes
+        : Array.isArray(bookingsRes?.data)
+        ? bookingsRes.data
+        : [];
+      // Normalize API response shape to what the dashboard expects
+      const normalizedBookings = bookingsData.map((b) => {
+        const expItem = b.experienceItems?.[0];
+        return {
+          ...b,
+          experience: b.experience ?? (expItem?.experience ? {
+            title: expItem.experience.title,
+            coverImage: expItem.experience.coverImageUrl,
+            location: { city: b.locationCity ?? '—', country: b.locationCountry ?? '—' },
+            price: { local: Number(b.totalAmount) ?? 0, currency: b.currency ?? 'NGN' },
+          } : null),
+          tripTitle: b.tripTitle ?? expItem?.experience?.title,
+          startDate: b.startDate ? new Date(b.startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—',
+        };
+      });
+      const roomsData = Array.isArray(roomsRes)
+        ? roomsRes
+        : Array.isArray(roomsRes?.data)
+        ? roomsRes.data
+        : [];
+      setBookings(normalizedBookings);
+      setChatRooms(roomsData);
+      setWallet(walletRes?.data ?? walletRes ?? null);
+    }).catch(() => {
+      // silently fail — keep empty state
+    }).finally(() => {
+      setIsLoading(false);
+    });
+  }, [isAuthenticated, refreshParam]);
+
+  // Sync fulfillmentStates when active booking loads
+  useEffect(() => {
+    if (activeBooking?.fulfillment?.length) {
+      setFulfillmentStates(
+        activeBooking.fulfillment.map((f) => ({
+          service: f.service,
+          isCompleted: f.isFulfilled || false,
+          isDisputed: false,
+          fundsReleased: false,
+          providerName: f.providerName,
+          providerId: f.providerId,
+        }))
+      );
+    }
+  }, [activeBooking?.id]);
+
+  const activeTrip = activeBooking
+    ? activeBooking.experience || activeBooking.trip || {
+        title: activeBooking.tripTitle || 'Adventure',
+        coverImage: 'https://picsum.photos/seed/booking/800/600',
+        location: { city: '—', country: '—' },
+        price: { local: activeBooking.totalAmount || 0, currency: activeBooking.currency || 'USD' },
+      }
+    : null;
 
   const handlePartnerAction = (service, action) => {
     setFulfillmentStates((prev) =>
@@ -100,6 +177,9 @@ function DashboardContent() {
             return f;
           }
           if (action === 'release') {
+            if (activeBooking?.id) {
+              bookingsApi.releaseEscrow(activeBooking.id, f.service.toUpperCase()).catch(() => {});
+            }
             triggerStatus(
               'success',
               'Funds Released',
@@ -115,6 +195,24 @@ function DashboardContent() {
 
   const submitReview = (rating, comment) => {
     if (!activePartnerToReview) return;
+    // Call real review API
+    reviewsApi
+      .submitReview(
+        activePartnerToReview.providerId,
+        activePartnerToReview.service === 'Experience'
+          ? 'GUIDE'
+          : activePartnerToReview.service === 'Ride'
+          ? 'DRIVER'
+          : 'STAY',
+        reviews[0]?.rating || 5,
+        comment || 'Great service',
+        activeBooking?.id
+      )
+      .catch(() => {});
+    // Call markComplete API
+    if (activeBooking?.id) {
+      bookingsApi.markComplete(activeBooking.id, activePartnerToReview.service.toUpperCase()).catch(() => {});
+    }
     setFulfillmentStates((prev) =>
       prev.map((f) =>
         f.service === activePartnerToReview.service ? { ...f, isCompleted: true, rating } : f
@@ -122,6 +220,7 @@ function DashboardContent() {
     );
     setShowReviewModal(false);
     setActivePartnerToReview(null);
+    setReviewComment('');
     triggerStatus(
       'success',
       'Review Submitted',
@@ -131,6 +230,9 @@ function DashboardContent() {
 
   const submitDispute = () => {
     if (!activePartnerToDispute) return;
+    if (activeBooking?.id) {
+      bookingsApi.raiseDispute(activeBooking.id, disputeMessage).catch(() => {});
+    }
     setFulfillmentStates((prev) =>
       prev.map((f) =>
         f.service === activePartnerToDispute.service ? { ...f, isDisputed: true } : f
@@ -151,6 +253,9 @@ function DashboardContent() {
   };
 
   const confirmCancellation = () => {
+    if (activeBooking?.id) {
+      bookingsApi.cancel(activeBooking.id, 'User requested cancellation').catch(() => {});
+    }
     triggerStatus(
       'success',
       'Booking Cancelled',
@@ -213,8 +318,14 @@ function DashboardContent() {
   };
 
   const wishlistTrips = wishlist.map((item) => {
-    const trip = MOCK_TRIPS.find((t) => t.id === item.tripId);
-    return { ...trip, expiryDate: item.expiryDate };
+    return {
+      id: item.tripId || item.id,
+      title: item.title || 'Saved Experience',
+      coverImage: item.coverImage || `https://picsum.photos/seed/${item.tripId || item.id}/800/600`,
+      location: item.location || { city: '—', country: '—' },
+      price: item.price || { local: 0, currency: 'USD' },
+      expiryDate: item.expiryDate,
+    };
   });
 
   const removeFromWishlist = (tripId) => {
@@ -222,6 +333,12 @@ function DashboardContent() {
   };
 
   return (
+    <>
+      {isLoading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/70 backdrop-blur-sm">
+          <div className="w-12 h-12 rounded-full border-4 border-brand-teal border-t-transparent animate-spin" />
+        </div>
+      )}
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -241,7 +358,7 @@ function DashboardContent() {
               <div className="absolute bottom-1 right-1 w-4 h-4 lg:w-6 lg:h-6 bg-brand-teal rounded-full border-2 border-white" />
             </div>
             <div>
-              <h2 className="font-serif text-2xl lg:text-3xl text-brand-earth leading-tight">Pelu Yusuf</h2>
+              <h2 className="font-serif text-2xl lg:text-3xl text-brand-earth leading-tight">{user?.firstName || user?.name?.split(' ')[0] || 'Traveler'}</h2>
               <p className="text-[10px] text-brand-earth/40 font-bold uppercase tracking-widest mt-1">
                 Lagos, Nigeria
               </p>
@@ -452,28 +569,44 @@ function DashboardContent() {
               )}
 
               {/* Upcoming Section */}
+              {(() => {
+                const upcomingBooking = bookings.find(
+                  (b) => b.status === 'Upcoming' || b.status === 'UPCOMING' || b.status === 'Confirmed' || b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT'
+                );
+                const upcomingTrip = upcomingBooking
+                  ? upcomingBooking.experience || upcomingBooking.trip || {
+                      title: upcomingBooking.tripTitle || 'Upcoming Adventure',
+                      coverImage: 'https://picsum.photos/seed/upcoming/800/600',
+                      location: { city: '—', country: '—' },
+                    }
+                  : null;
+                const upcomingGuide = upcomingBooking?.guide || upcomingBooking?.guideId
+                  ? { id: upcomingBooking.guideId, name: upcomingBooking.guideName || 'Your Guide', profilePhoto: 'https://picsum.photos/seed/guide/200/200' }
+                  : null;
+                return (
               <section>
                 <div className="flex items-center justify-between mb-8">
                   <h3 className="font-serif text-3xl text-brand-earth">Upcoming Adventures</h3>
                   <span className="text-xs font-bold text-brand-earth/40 uppercase tracking-widest">
-                    1 Booking
+                    {bookings.filter(b => b.status === 'Upcoming' || b.status === 'UPCOMING' || b.status === 'Confirmed' || b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT').length} Booking{bookings.filter(b => b.status === 'Upcoming' || b.status === 'UPCOMING' || b.status === 'Confirmed' || b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT').length !== 1 ? 's' : ''}
                   </span>
                 </div>
 
+                {upcomingBooking && upcomingTrip ? (
                 <div className="glass-card rounded-3xl md:rounded-[40px] p-6 md:p-8 flex flex-col items-stretch text-brand-earth">
                   <div className="flex flex-col md:flex-row gap-8 items-center md:items-start">
                     <img
-                      src={MOCK_TRIPS[1].coverImage}
+                      src={upcomingTrip.coverImage || 'https://picsum.photos/seed/upcoming/800/600'}
                       className="w-full md:w-48 h-48 rounded-[32px] object-cover"
                       alt="trip"
                     />
                     <div className="flex-1 w-full">
                       <div className="flex flex-col md:flex-row md:items-center justify-between mb-4 gap-4">
                         <div>
-                          <h4 className="font-serif text-2xl mb-1">{MOCK_TRIPS[1].title}</h4>
+                          <h4 className="font-serif text-2xl mb-1">{upcomingTrip.title}</h4>
                           <div className="flex items-center text-xs text-brand-earth/40">
                             <MapPin className="w-3 h-3 mr-1" />
-                            {MOCK_TRIPS[1].location.city}, {MOCK_TRIPS[1].location.country}
+                            {upcomingTrip.location?.city || '—'}, {upcomingTrip.location?.country || '—'}
                           </div>
                         </div>
                         <div className="bg-brand-teal text-white text-[10px] uppercase font-bold tracking-widest px-4 py-2 rounded-full self-start">
@@ -488,25 +621,26 @@ function DashboardContent() {
                           </span>
                           <div className="flex items-center text-sm font-medium">
                             <Calendar className="w-3 h-3 mr-2 opacity-30" />
-                            June 12, 2026
+                            {upcomingBooking.startDate || 'TBD'}
                           </div>
                         </div>
+                        {upcomingGuide && (
                         <div className='flex items-start gap-3'>
                           <div className="flex flex-col">
                             <span className="text-[10px] text-brand-earth/40 uppercase font-bold tracking-widest mb-1">
                               Guide
                             </span>
                             <button
-                              onClick={() => router.push(`/reviews/${MOCK_SPECIALISTS[0].id}?type=guide`)}
+                              onClick={() => router.push(`/reviews/${upcomingGuide.id}?type=guide`)}
                               className="flex items-center text-sm font-medium hover:text-brand-teal transition-colors"
                             >
                               <div className="flex items-center text-sm font-medium">
                                 <img
-                                  src={MOCK_SPECIALISTS[0].profilePhoto}
+                                  src={upcomingGuide.profilePhoto || 'https://picsum.photos/seed/guide/200/200'}
                                   className="w-5 h-5 rounded-full mr-2"
                                   alt="guide"
                                 />
-                                Kofi Mensah
+                                {upcomingGuide.name}
                               </div>
                             </button>
                           </div>
@@ -514,6 +648,7 @@ function DashboardContent() {
                             <MessageSquare className="w-5 h-5" />
                           </button>
                         </div>
+                        )}
                         <div className=''>
                           <button
                             onClick={() => setShowBookingDetails(!showBookingDetails)}
@@ -528,8 +663,7 @@ function DashboardContent() {
                       </div>
                     </div>
                   </div>
-
-                  <AnimatePresence>
+                    <AnimatePresence>
                     {showBookingDetails && (
                       <motion.div
                         initial={{ height: 0, opacity: 0 }}
@@ -606,26 +740,45 @@ function DashboardContent() {
                     )}
                   </AnimatePresence>
                 </div>
+                ) : (
+                  <div className="py-20 text-center bg-brand-warm/30 rounded-[40px] border border-dashed border-brand-earth/10">
+                    <Calendar className="w-12 h-12 text-brand-earth/10 mx-auto mb-4" />
+                    <p className="text-sm font-bold text-brand-earth/40">No upcoming adventures</p>
+                    <Link href="/search" className="text-brand-teal text-xs font-bold mt-4 inline-block hover:underline">
+                      Explore Experiences
+                    </Link>
+                  </div>
+                )}
               </section>
+                );
+              })()}
 
               {/* Past Trips / History */}
               <section>
                 <h3 className="font-serif text-3xl mb-8 text-brand-earth">Travel History</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8 text-brand-earth">
-                  {[1, 2].map((i) => (
+                  {bookings
+                    .filter((b) => b.status === 'Completed' || b.status === 'COMPLETED')
+                    .slice(0, 4)
+                    .map((booking, i) => {
+                      const pastTrip = booking.experience || booking.trip || {
+                        title: booking.tripTitle || 'Past Adventure',
+                        id: booking.id,
+                      };
+                      return (
                     <div
-                      key={i}
-                      onClick={() => router.push(`/reviews/${MOCK_TRIPS[i].id}?type=trip`)}
+                      key={booking.id}
+                      onClick={() => router.push(`/reviews/${booking.id}?type=trip`)}
                       className="flex items-center space-x-6 p-4 rounded-3xl bg-brand-warm/30 border border-brand-earth/5 hover:border-brand-earth/20 transition-all cursor-pointer"
                     >
                       <img
-                        src={`https://picsum.photos/seed/past${i}/200/200`}
+                        src={`https://picsum.photos/seed/past${i + 1}/200/200`}
                         className="pill-image w-20 h-24"
                         alt="past trip"
                       />
                       <div>
-                        <h4 className="font-serif text-lg">Zanzibar Spice Tour</h4>
-                        <p className="text-xs text-brand-earth/40 mb-2">Nov 2025</p>
+                        <h4 className="font-serif text-lg">{pastTrip.title}</h4>
+                        <p className="text-xs text-brand-earth/40 mb-2">{booking.endDate || booking.startDate || ''}</p>
                         <div className="flex items-center text-brand-saffron">
                           {[1, 2, 3, 4, 5].map((s) => (
                             <span key={s} className="w-2 h-2 rounded-full bg-current mr-1" />
@@ -633,7 +786,15 @@ function DashboardContent() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                      );
+                    })}
+
+                  {bookings.filter((b) => b.status === 'Completed' || b.status === 'COMPLETED').length === 0 && (
+                    <div className="col-span-full py-20 text-center bg-brand-warm/30 rounded-[40px] border border-dashed border-brand-earth/10">
+                      <Clock className="w-12 h-12 text-brand-earth/10 mx-auto mb-4" />
+                      <p className="text-sm font-bold text-brand-earth/40">No travel history yet</p>
+                    </div>
+                  )}
                 </div>
               </section>
             </>
@@ -648,7 +809,7 @@ function DashboardContent() {
 
               <div className="space-y-6 text-brand-earth">
                 {requests.map((req) => {
-                  const guide = MOCK_SPECIALISTS.find((g) => g.id === req.guideId);
+                  const guide = req.guide || { name: req.guideName || 'Guide', profilePhoto: 'https://picsum.photos/seed/guide/200/200' };
                   return (
                     <div
                       key={req.id}
@@ -977,6 +1138,8 @@ function DashboardContent() {
                 </div>
 
                 <textarea
+                  value={reviewComment}
+                  onChange={(e) => setReviewComment(e.target.value)}
                   placeholder={`Write your review for ${activePartnerToReview.providerName}...`}
                   className="w-full h-32 p-4 bg-brand-warm rounded-2xl border-none outline-none text-brand-earth text-sm placeholder:text-brand-earth/30 resize-none shadow-inner"
                 />
@@ -989,7 +1152,7 @@ function DashboardContent() {
                     Cancel
                   </button>
                   <button
-                    onClick={() => submitReview(reviews[0]?.rating || 5, '')}
+                    onClick={() => submitReview(reviews[0]?.rating || 5, reviewComment)}
                     className="flex-[2] py-4 bg-brand-teal text-white font-bold rounded-full text-sm shadow-xl shadow-brand-teal/20"
                   >
                     Submit & Continue
@@ -1167,6 +1330,7 @@ function DashboardContent() {
         actionLabel="Understood"
       />
     </motion.div>
+    </>
   );
 }
 

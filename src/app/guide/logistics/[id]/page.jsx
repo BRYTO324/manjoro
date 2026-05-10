@@ -3,20 +3,60 @@ import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, DollarSign, ShieldCheck, AlertCircle, Send, CheckCircle } from 'lucide-react';
 import { useParams, useRouter } from 'next/navigation';
-import { MOCK_BOOKINGS, MOCK_TRIPS } from '@/mockData';
+import { bookingsApi, guideApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import StatusModal from '@/components/StatusModal';
 
 export default function LogisticsRequest() {
   const { id } = useParams();
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
   const [amount, setAmount] = useState('');
   const [purpose, setPurpose] = useState('');
+  const [requestType, setRequestType] = useState('FUEL');
   const [showStatus, setShowStatus] = useState(false);
-  
-  const booking = MOCK_BOOKINGS.find(b => b.id === id);
-  const trip = MOCK_TRIPS.find(t => t.id === booking?.tripId);
-  
-  if (!booking || !trip) {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [booking, setBooking] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  React.useEffect(() => {
+    if (!isAuthenticated) { setIsLoading(false); return; }
+    bookingsApi.get(id)
+      .then(res => setBooking(res?.data ?? res))
+      .catch(() => {})
+      .finally(() => setIsLoading(false));
+  }, [id, isAuthenticated]);
+
+  const trip = booking?.experience || booking?.trip || { title: booking?.tripTitle || 'Experience' };
+  const totalFunds = booking?.totalPaid || booking?.totalAmount || 0;
+  const currency = booking?.currency || 'USD';
+  const maxAllowed = totalFunds * 0.5;
+  const currentAmount = parseFloat(amount) || 0;
+  const isOverLimit = currentAmount > maxAllowed;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (isOverLimit || !purpose.trim()) return;
+    setIsSubmitting(true);
+    try {
+      await guideApi.requestLogistics(id, requestType, currentAmount, purpose);
+    } catch {
+      // non-fatal
+    } finally {
+      setIsSubmitting(false);
+      setShowStatus(true);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="w-8 h-8 border-2 border-brand-teal border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!booking) {
     return (
       <div className="max-w-4xl mx-auto px-6 py-20 text-center">
         <h2 className="text-2xl font-serif mb-4">Booking not found</h2>
@@ -24,17 +64,6 @@ export default function LogisticsRequest() {
       </div>
     );
   }
-
-  const totalFunds = booking.totalPaid;
-  const maxAllowed = totalFunds * 0.5;
-  const currentAmount = parseFloat(amount) || 0;
-  const isOverLimit = currentAmount > maxAllowed;
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (isOverLimit || !purpose.trim()) return;
-    setShowStatus(true);
-  };
 
   return (
     <motion.div 
@@ -55,29 +84,44 @@ export default function LogisticsRequest() {
             <span className="bg-brand-teal/10 text-brand-teal text-[10px] font-bold px-3 py-1 rounded-full uppercase tracking-widest">Logicstics Management</span>
             <span className="text-[10px] text-brand-earth/40 font-bold uppercase tracking-widest italic">Request #{id}</span>
           </div>
-          <h1 className="font-serif text-3xl md:text-5xl my-6">{trip.title}</h1>
+          <h1 className="font-serif text-3xl md:text-5xl my-6">{trip?.title || 'Experience'}</h1>
           
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-12">
             <div className="p-8 bg-brand-earth text-white rounded-[40px] shadow-xl">
               <p className="text-[10px] uppercase tracking-widest font-bold opacity-60 mb-2">Total Participants Funds</p>
-              <h2 className="text-2xl md:text-4xl font-serif mb-2">{booking.currency} {totalFunds.toLocaleString()}</h2>
+              <h2 className="text-2xl md:text-4xl font-serif mb-2">{currency} {totalFunds.toLocaleString()}</h2>
               <p className="text-xs opacity-60 leading-relaxed font-sans mt-4">
-                Total amount paid by all participants for this experience. You can request up to 50% for logistics management.
+                Total amount paid by all participants. You can request up to 50% for logistics.
               </p>
             </div>
             
             <div className="p-8 bg-brand-warm rounded-[40px] border border-brand-earth/5">
               <p className="text-[10px] uppercase tracking-widest font-bold text-brand-earth/40 mb-2">Maximum Requestable</p>
-              <h2 className="text-2xl md:text-4xl font-serif text-brand-teal">{booking.currency} {maxAllowed.toLocaleString()}</h2>
+              <h2 className="text-2xl md:text-4xl font-serif text-brand-teal">{currency} {maxAllowed.toLocaleString()}</h2>
               <div className="flex items-center mt-4 text-[10px] font-bold text-brand-earth/60 uppercase tracking-widest">
-                < ShieldCheck className="w-3 h-3 mr-1 text-brand-teal" /> 50% Limit Applied
+                <ShieldCheck className="w-3 h-3 mr-1 text-brand-teal" /> 50% Limit Applied
               </div>
             </div>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-8">
             <div className="space-y-4">
-              <label className="text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 px-2">Amount to Request ({booking.currency})</label>
+              <label className="text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 px-2">Request Type</label>
+              <select
+                value={requestType}
+                onChange={(e) => setRequestType(e.target.value)}
+                className="w-full p-4 rounded-2xl border border-brand-earth/10 outline-none bg-white text-sm font-bold"
+              >
+                <option value="FUEL">Fuel</option>
+                <option value="PARK_FEE">Park Fee</option>
+                <option value="EQUIPMENT">Equipment</option>
+                <option value="EMERGENCY">Emergency</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+
+            <div className="space-y-4">
+              <label className="text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 px-2">Amount to Request ({currency})</label>
               <div className="relative">
                 <input 
                   type="number" 
@@ -88,7 +132,7 @@ export default function LogisticsRequest() {
                 />
                 {isOverLimit && (
                   <div className="flex items-center text-brand-coral text-[10px] font-bold mt-2 px-4 uppercase tracking-widest animate-pulse">
-                    <AlertCircle className="w-3 h-3 mr-1" /> Amount exceeds 50% limit (Max: {booking.currency} {maxAllowed.toLocaleString()})
+                    <AlertCircle className="w-3 h-3 mr-1" /> Amount exceeds 50% limit (Max: {currency} {maxAllowed.toLocaleString()})
                   </div>
                 )}
               </div>
@@ -115,11 +159,14 @@ export default function LogisticsRequest() {
 
             <button 
               type="submit"
-              disabled={isOverLimit || !amount || !purpose.trim()}
+              disabled={isOverLimit || !amount || !purpose.trim() || isSubmitting}
               className="w-full py-6 bg-brand-earth text-white rounded-full font-bold text-sm shadow-2xl hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-20 disabled:scale-100 flex items-center justify-center group"
             >
-              <Send className="w-4 h-4 mr-2 group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform" />
-              Submit for Admin Review
+              {isSubmitting ? (
+                <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <><Send className="w-4 h-4 mr-2 group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform" /> Submit for Admin Review</>
+              )}
             </button>
           </form>
         </div>

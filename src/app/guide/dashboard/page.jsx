@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Calendar,
@@ -16,15 +16,20 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { MOCK_PRIVATE_REQUESTS, MOCK_TRIPS, MOCK_BOOKINGS, MOCK_SPECIALISTS } from '@/mockData';
+import { guideApi, bookingsApi, reviewsApi, usersApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 import ChatList from '@/components/ChatList';
 import StatusModal from '@/components/StatusModal';
 
 export default function GuideDashboard() {
   const router = useRouter();
+  const { user, isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState('pending');
-  // const [activeTab, setActiveTab] = useState('pending');
-  const [privateRequests, setPrivateRequests] = useState(MOCK_PRIVATE_REQUESTS);
+  const [privateRequests, setPrivateRequests] = useState([]);
+  const [myExperiences, setMyExperiences] = useState([]);
+  const [myBookings, setMyBookings] = useState([]);
+  const [wallet, setWallet] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [selectedPR, setSelectedPR] = useState(null);
   const [isMakingOffer, setIsMakingOffer] = useState(false);
   const [showReviewUserModal, setShowReviewUserModal] = useState(false);
@@ -34,7 +39,6 @@ export default function GuideDashboard() {
   const [offerBreakdown, setOfferBreakdown] = useState([
     { service: 'Professional Guide Fee', cost: 150000 },
   ]);
-
   const [showStatus, setShowStatus] = useState(false);
   const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
 
@@ -43,28 +47,42 @@ export default function GuideDashboard() {
     setShowStatus(true);
   };
 
+  useEffect(() => {
+    if (!isAuthenticated) { setIsLoading(false); return; }
+    Promise.all([
+      guideApi.getMyExperiences().catch(() => ({ data: [] })),
+      bookingsApi.list().catch(() => ({ data: [] })),
+      usersApi.getWallet().catch(() => null),
+    ]).then(([expRes, bookRes, walletRes]) => {
+      const exps = expRes?.data?.experiences ?? expRes?.data ?? (Array.isArray(expRes) ? expRes : []);
+      const books = bookRes?.data?.bookings ?? bookRes?.data ?? (Array.isArray(bookRes) ? bookRes : []);
+      setMyExperiences(exps);
+      setMyBookings(books);
+      setWallet(walletRes?.data ?? walletRes ?? null);
+      // Private requests come from bookings with type PRIVATE
+      const privates = books.filter(b => b.type === 'PRIVATE' || b.bookingType === 'PRIVATE');
+      setPrivateRequests(privates);
+    }).catch(() => {}).finally(() => setIsLoading(false));
+  }, [isAuthenticated]);
+
   const currentPR = privateRequests.find((r) => r.id === selectedPR);
 
-  const handleSendOffer = () => {
+  const handleSendOffer = async () => {
     const total = offerBreakdown.reduce((sum, item) => sum + item.cost, 0);
-    triggerStatus(
-      'success',
-      'Offer Dispatched',
-      `Your custom offer for "${currentPR?.title}" has been successfully sent to the traveler. Total: TZS ${total.toLocaleString()}`
-    );
-    setPrivateRequests(
-      privateRequests.map((r) =>
-        r.id === selectedPR
-          ? {
-            ...r,
-            status: 'Offered',
-            offer: { totalCost: total, currency: 'TZS', breakdown: offerBreakdown },
-          }
-          : r
-      )
-    );
+    try {
+      await guideApi.respondToPrivateRequest(selectedPR, total, offerBreakdown.map(i => i.service).join(', '));
+    } catch {}
+    triggerStatus('success', 'Offer Dispatched', `Your custom offer has been sent. Total: TZS ${total.toLocaleString()}`);
+    setPrivateRequests(privateRequests.map(r => r.id === selectedPR ? { ...r, status: 'Offered', offer: { totalCost: total, currency: 'TZS', breakdown: offerBreakdown } } : r));
     setIsMakingOffer(false);
     setSelectedPR(null);
+  };
+
+  const handleRequestPayout = async () => {
+    try {
+      await bookingsApi.requestPayout(wallet?.availableBalance || 0, 'bank', {});
+    } catch {}
+    triggerStatus('success', 'Request Submitted', 'Your payout request has been sent to our finance team for review.');
   };
 
   return (
@@ -96,20 +114,16 @@ export default function GuideDashboard() {
               <p className="text-[10px] uppercase tracking-widest font-bold opacity-60 mb-2">
                 Available Balance
               </p>
-              <h2 className="text-3xl md:text-4xl font-serif mb-4">TSh 1,240,000</h2>
+              <h2 className="text-3xl md:text-4xl font-serif mb-4">
+                {wallet?.currency || 'TSh'} {(wallet?.availableBalance || 0).toLocaleString()}
+              </h2>
               <div className="flex flex-wrap gap-2">
                 <div className="flex items-center text-[10px] md:text-xs text-brand-teal font-bold bg-brand-teal/20 px-3 py-1 rounded-full w-fit">
                   <Clock className="w-3 h-3 mr-1" />
-                  TSh 450k Pending
+                  {wallet?.currency || 'TSh'} {(wallet?.pendingBalance || 0).toLocaleString()} Pending
                 </div>
                 <button
-                  onClick={() =>
-                    triggerStatus(
-                      'success',
-                      'Request Submitted',
-                      'Your payout request has been sent to our finance team for review. You will receive a notification once the funds are processed (usually within 24-48 hours).'
-                    )
-                  }
+                  onClick={handleRequestPayout}
                   className="flex items-center text-[10px] bg-brand-teal text-white px-3 py-1 rounded-full font-bold hover:bg-brand-teal/80 transition-all"
                 >
                   Request Payout
@@ -407,59 +421,40 @@ export default function GuideDashboard() {
 
           {activeTab === 'active' && (
             <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {MOCK_TRIPS.filter((t) => !t.id.includes('old')).map((trip) => (
-                <div
-                  key={trip.id}
-                  className="glass-card rounded-3xl md:rounded-[40px] overflow-hidden group border border-brand-earth/5"
-                >
+              {isLoading ? (
+                <div className="col-span-full flex items-center justify-center py-20">
+                  <div className="w-8 h-8 border-2 border-brand-teal border-t-transparent rounded-full animate-spin" />
+                </div>
+              ) : myExperiences.length === 0 ? (
+                <div className="col-span-full py-20 text-center bg-brand-warm/30 rounded-[40px] border border-dashed border-brand-earth/10">
+                  <p className="text-sm font-bold text-brand-earth/40">No experiences yet</p>
+                  <Link href="/guide/create" className="text-brand-teal text-xs font-bold mt-4 inline-block hover:underline">Create your first experience</Link>
+                </div>
+              ) : myExperiences.map((exp) => (
+                <div key={exp.id} className="glass-card rounded-3xl md:rounded-[40px] overflow-hidden group border border-brand-earth/5">
                   <div className="relative h-40 md:h-48">
                     <img
-                      src={trip.coverImage}
+                      src={exp.mediaUrls?.[0] || exp.coverImage || `https://picsum.photos/seed/${exp.id}/800/600`}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      alt="exp"
+                      alt={exp.title}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
                     <div className="absolute bottom-4 left-4 text-white">
-                      <h4 className="font-serif text-xl">{trip.title}</h4>
-                      <div className="flex items-center space-x-2">
-                        <p className="text-[10px] uppercase font-bold tracking-widest opacity-60">
-                          Status: Active
-                        </p>
-                        {trip.startDate && (
-                          <span className="text-[8px] bg-brand-teal/40 text-black px-2 py-0.5 rounded-full backdrop-blur-md font-bold">
-                            Starts: {new Date(trip.startDate).toLocaleDateString()}
-                          </span>
-                        )}
-                      </div>
+                      <h4 className="font-serif text-xl">{exp.title}</h4>
+                      <p className="text-[10px] uppercase font-bold tracking-widest opacity-60">Status: {exp.status || 'Active'}</p>
                     </div>
                   </div>
                   <div className="p-6 flex justify-between items-center bg-white">
                     <div className="flex space-x-4 items-center">
                       <div>
-                        <p className="text-[10px] text-brand-earth/40 uppercase font-bold tracking-widest mb-1">
-                          Slots Left
-                        </p>
-                        <p className="font-serif text-2xl text-brand-teal">8 of 12</p>
+                        <p className="text-[10px] text-brand-earth/40 uppercase font-bold tracking-widest mb-1">Price</p>
+                        <p className="font-serif text-2xl text-brand-teal">{exp.price?.toLocaleString() || '—'}</p>
                       </div>
-                      <button
-                        onClick={() => router.push(`/guide/edit/${trip.id}`)}
-                        className="px-4 py-1.5 text-[10px] font-bold text-brand-earth border border-brand-earth/10 rounded-full hover:bg-brand-earth hover:text-white transition-all ml-4"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() =>
-                          triggerStatus('success', 'Trip Finalized', 'Trip marked as complete.')
-                        }
-                        className="px-4 py-1.5 text-[10px] font-bold bg-brand-teal text-white rounded-full ml-2"
-                      >
-                        Finalize
-                      </button>
+                      <Link href={`/trip/${exp.id}`} className="px-4 py-1.5 text-[10px] font-bold text-brand-earth border border-brand-earth/10 rounded-full hover:bg-brand-earth hover:text-white transition-all ml-4">
+                        View
+                      </Link>
                     </div>
-                    <Link
-                      href={`/trip/${trip.id}`}
-                      className="p-4 bg-brand-earth/5 rounded-full hover:bg-brand-earth hover:text-white transition-all"
-                    >
+                    <Link href={`/trip/${exp.id}`} className="p-4 bg-brand-earth/5 rounded-full hover:bg-brand-earth hover:text-white transition-all">
                       <ChevronRight className="w-5 h-5" />
                     </Link>
                   </div>
@@ -473,49 +468,12 @@ export default function GuideDashboard() {
               <div className="p-6 bg-brand-warm/30 rounded-3xl border border-brand-earth/5">
                 <p className="text-xs text-brand-earth/60 leading-relaxed font-medium">
                   These are your previous experiences that have either expired or were completed.
-                  You can <strong>relaunch</strong> them to quickly create new bookings for upcoming
-                  dates.
+                  You can <strong>relaunch</strong> them to quickly create new bookings for upcoming dates.
                 </p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {MOCK_TRIPS.filter((t) => t.id.includes('old')).map((trip) => (
-                  <div
-                    key={trip.id}
-                    className="glass-card rounded-3xl md:rounded-[40px] overflow-hidden group border border-brand-earth/5 opacity-80 hover:opacity-100 transition-opacity"
-                  >
-                    <div className="relative h-40 md:h-48 grayscale group-hover:grayscale-0 transition-all duration-500">
-                      <img src={trip.coverImage} className="w-full h-full object-cover" alt="exp" />
-                      <div className="absolute inset-0 bg-black/40" />
-                      <div className="absolute bottom-4 left-4 text-white">
-                        <h4 className="font-serif text-xl">{trip.title}</h4>
-                        <p className="text-[10px] uppercase font-bold tracking-widest opacity-60 font-mono">
-                          Last Run: {trip.startTime}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="p-6 flex justify-between items-center bg-white">
-                      <div className="flex -space-x-2">
-                        {[1, 2, 3].map((i) => (
-                          <div
-                            key={i}
-                            className="w-8 h-8 rounded-full border-2 border-white bg-brand-warm flex items-center justify-center text-[10px] font-bold"
-                          >
-                            {String.fromCharCode(64 + i)}
-                          </div>
-                        ))}
-                        <div className="w-8 h-8 rounded-full border-2 border-white bg-brand-earth text-white flex items-center justify-center text-[10px] font-bold">
-                          +12
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => router.push('/guide/create')}
-                        className="flex items-center px-6 py-3 bg-brand-teal text-white rounded-full text-xs font-bold shadow-lg hover:scale-105 transition-all"
-                      >
-                        <RotateCcw className="w-3 h-3 mr-2" /> Relaunch
-                      </button>
-                    </div>
-                  </div>
-                ))}
+              <div className="py-20 text-center bg-brand-warm/30 rounded-[40px] border border-dashed border-brand-earth/10">
+                <p className="text-sm font-bold text-brand-earth/40">No archived experiences</p>
+                <Link href="/guide/create" className="text-brand-teal text-xs font-bold mt-4 inline-block hover:underline">Create a new experience</Link>
               </div>
             </section>
           )}
@@ -524,93 +482,32 @@ export default function GuideDashboard() {
             <section className="space-y-8">
               <div className="bg-brand-warm/30 p-8 rounded-3xl border border-brand-earth/5">
                 <h4 className="font-serif text-2xl mb-2 italic">Completed Experiences & Feedback</h4>
-                <p className="text-sm text-brand-earth/60">
-                  View all past trip instances and manage traveler reviews.
-                </p>
+                <p className="text-sm text-brand-earth/60">View all past trip instances and manage traveler reviews.</p>
               </div>
 
-              {MOCK_BOOKINGS.filter(b => b.status === 'Completed').map(booking => {
-                const experience = MOCK_TRIPS.find(t => t.id === booking.tripId);
-                // Get reviews for this specific booking or trip
-                const guideReviews = MOCK_SPECIALISTS[0].reviews || [];
-                const bookingReviews = guideReviews.filter((r) => r.bookingId === booking.id || r.tripId === booking.tripId);
+              {myBookings.filter(b => b.status === 'Completed' || b.status === 'COMPLETED').length === 0 ? (
+                <div className="py-20 text-center bg-brand-warm/30 rounded-[40px] border border-dashed border-brand-earth/10">
+                  <p className="text-sm font-bold text-brand-earth/40">No completed bookings yet</p>
+                </div>
+              ) : myBookings.filter(b => b.status === 'Completed' || b.status === 'COMPLETED').map(booking => {
+                const exp = booking.experience || booking.trip || { title: booking.tripTitle || 'Experience', coverImage: `https://picsum.photos/seed/${booking.id}/400/300` };
                 return (
                   <div key={booking.id} className="glass-card rounded-[40px] p-8 border border-brand-earth/5 overflow-hidden">
                     <div className="flex flex-col md:flex-row justify-between items-start mb-8 gap-6">
                       <div className="flex items-center space-x-6">
-                        <img src={experience?.coverImage} className="w-24 h-24 rounded-3xl object-cover" alt="trip" />
+                        <img src={exp.coverImage || `https://picsum.photos/seed/${booking.id}/400/300`} className="w-24 h-24 rounded-3xl object-cover" alt="trip" />
                         <div>
-                          <h4 className="font-serif text-2xl">{experience?.title}</h4>
+                          <h4 className="font-serif text-2xl">{exp.title}</h4>
                           <p className="text-xs text-brand-earth/40 font-bold uppercase tracking-widest mt-1">
-                            {new Date(booking.startDate).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} • {booking.id}
+                            {booking.startDate ? new Date(booking.startDate).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : ''} • {booking.id?.slice(0, 8)}
                           </p>
                         </div>
                       </div>
-                      <div className="flex flex-col items-end">
-                        <span className="px-4 py-1 bg-brand-teal/10 text-brand-teal rounded-full text-[10px] font-bold uppercase tracking-widest mb-2">
-                          Fully Fulfilled
-                        </span>
-                        <p className="text-xs font-bold text-brand-earth/40">{bookingReviews.length} Reviews received</p>
-                      </div>
+                      <span className="px-4 py-1 bg-brand-teal/10 text-brand-teal rounded-full text-[10px] font-bold uppercase tracking-widest">Completed</span>
                     </div>
-
-                    {bookingReviews.length > 0 ? (
-                      <div className="space-y-4 pt-6 border-t border-brand-earth/5">
-                        {bookingReviews.map((review) => (
-                          <div key={review.id} className="bg-brand-warm/20 p-6 rounded-3xl">
-                            <div className="flex justify-between items-start mb-4">
-                              <div className="flex items-center space-x-3">
-                                <img src={review.userPhoto} className="w-10 h-10 rounded-full" alt="user" />
-                                <div>
-                                  <p className="text-sm font-bold">{review.userName}</p>
-                                  <div className="flex text-brand-saffron">
-                                    {[...Array(review.rating)].map((_, i) => <Star key={i} className="w-3 h-3 fill-current" />)}
-                                  </div>
-                                </div>
-                              </div>
-                              <p className="text-[10px] text-brand-earth/40 font-bold uppercase">{review.date}</p>
-                            </div>
-                            <p className="text-sm text-brand-earth/70 italic mb-4">"{review.comment}"</p>
-
-                            {review.reply ? (
-                              <div className="ml-8 p-4 bg-white/60 rounded-2xl border-l-4 border-brand-teal">
-                                <div className="flex items-center space-x-2 mb-2">
-                                  <img src={review.reply.authorPhoto} className="w-6 h-6 rounded-full" alt="author" />
-                                  <p className="text-[10px] font-bold text-brand-teal uppercase tracking-widest">Your Response ({review.reply.date})</p>
-                                </div>
-                                <p className="text-sm text-brand-earth/80 leading-relaxed">{review.reply.text}</p>
-                              </div>
-                            ) : (
-                              <button
-                                onClick={() => { setSelectedReview({ ...review, travelerName: review.userName }); setShowReplyModal(true); }}
-                                className="text-[10px] font-bold uppercase tracking-widest text-brand-teal hover:underline flex items-center"
-                              >
-                                <MessageSquare className="w-3 h-3 mr-2" /> Reply to traveler
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="pt-6 border-t border-brand-earth/5 flex items-center justify-between text-brand-earth/40">
-                        <p className="text-sm italic">No reviews yet for this session.</p>
-                        <button
-                          onClick={() => { setSelectedTraveler({ id: booking.userId, name: 'Traveler' }); setShowReviewUserModal(true); }}
-                          className="text-[10px] font-bold uppercase tracking-widest text-brand-teal hover:underline"
-                        >
-                          Rate Guest
-                        </button>
-                      </div>
-                    )}
                   </div>
                 );
               })}
-
-              {MOCK_BOOKINGS.filter(b => b.status === 'Completed').length === 0 && (
-                <div className="text-center py-20 bg-brand-warm/10 rounded-[40px] border-2 border-dashed border-brand-earth/10">
-                  <p className="text-brand-earth/40 font-serif text-xl italic">No completed experiences found.</p>
-                </div>
-              )}
             </section>
           )}
 

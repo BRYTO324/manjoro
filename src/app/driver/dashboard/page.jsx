@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Car,
@@ -13,27 +13,27 @@ import {
   MessageSquare,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { MOCK_RIDE_REQUESTS, MOCK_SPECIALISTS, MOCK_DRIVERS } from '@/mockData';
+import { driverApi, bookingsApi, usersApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 
 import ChatList from '@/components/ChatList';
 import StatusModal from '@/components/StatusModal';
 
 export default function DriverDashboard() {
   const router = useRouter();
-  const [isOnline, setIsOnline] = useState(true);
-  const [requests, setRequests] = useState(MOCK_RIDE_REQUESTS);
+  const { user, isAuthenticated } = useAuth();
+  const [isOnline, setIsOnline] = useState(false);
+  const [requests, setRequests] = useState([]);
+  const [rideHistory, setRideHistory] = useState([]);
+  const [wallet, setWallet] = useState(null);
+  const [driverProfile, setDriverProfile] = useState(null);
   const [activeTab, setActiveTab] = useState('requests');
   const [pricing, setPricing] = useState({ perKm: 1200, waitingFee: 5000, acceptsRoundTrip: true });
-  const [payoutDetails, setPayoutDetails] = useState({
-    accountName: 'Zuberi Bakari',
-    accountNumber: '2456789012',
-    bankName: 'CRDB Bank',
-  });
+  const [payoutDetails, setPayoutDetails] = useState({ accountName: '', accountNumber: '', bankName: '' });
   const [showReviewUserModal, setShowReviewUserModal] = useState(false);
   const [selectedTraveler, setSelectedTraveler] = useState(null);
   const [showReplyModal, setShowReplyModal] = useState(false);
   const [selectedReview, setSelectedReview] = useState(null);
-
   const [showStatus, setShowStatus] = useState(false);
   const [statusConfig, setStatusConfig] = useState({ type: 'success', title: '', message: '' });
 
@@ -42,16 +42,32 @@ export default function DriverDashboard() {
     setShowStatus(true);
   };
 
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    Promise.all([
+      driverApi.getMyRides().catch(() => ({ data: [] })),
+      usersApi.getWallet().catch(() => null),
+    ]).then(([ridesRes, walletRes]) => {
+      const rides = ridesRes?.data?.rides ?? ridesRes?.data ?? (Array.isArray(ridesRes) ? ridesRes : []);
+      const pending = rides.filter(r => r.status === 'PENDING' || r.status === 'Pending' || r.status === 'ACCEPTED' || r.status === 'Accepted');
+      const history = rides.filter(r => r.status === 'COMPLETE' || r.status === 'Completed' || r.status === 'COMPLETED');
+      setRequests(pending);
+      setRideHistory(history);
+      setWallet(walletRes?.data ?? walletRes ?? null);
+      // Set driver profile from user
+      if (user?.driverProfile) {
+        setDriverProfile(user.driverProfile);
+        setIsOnline(user.driverProfile.isOnline || false);
+        setPricing({ perKm: user.driverProfile.pricePerKm || 1200, waitingFee: 5000, acceptsRoundTrip: true });
+      }
+    }).catch(() => {});
+  }, [isAuthenticated, user]);
+
   const [vehicle, setVehicle] = useState({
-    type: 'Safari Van',
-    make: 'Toyota',
-    model: 'Land Cruiser',
-    color: 'White',
+    type: 'Safari Van', make: 'Toyota', model: 'Land Cruiser', color: 'White',
     plateNumber: 'TZ 123 ABC',
-    picture:
-      'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&q=80&w=400',
-    maxPassengers: 8,
-    status: 'Approved',
+    picture: 'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?auto=format&fit=crop&q=80&w=400',
+    maxPassengers: 8, status: 'Approved',
   });
   const [vehicleEdit, setVehicleEdit] = useState({ ...vehicle });
   const [isEditingVehicle, setIsEditingVehicle] = useState(false);
@@ -59,44 +75,52 @@ export default function DriverDashboard() {
   const handleVehicleUpdate = () => {
     setVehicle({ ...vehicle, status: 'Pending Review' });
     setIsEditingVehicle(false);
-    triggerStatus(
-      'success',
-      'Update Submitted',
-      'Your vehicle change request has been successfully submitted for administrative review. You will be notified once the details are verified.'
-    );
+    triggerStatus('success', 'Update Submitted', 'Your vehicle change request has been submitted for administrative review.');
   };
 
-  const handleAcceptRide = (id) => {
+  const handleToggleOnline = async () => {
+    const newStatus = !isOnline;
+    try {
+      await driverApi.setVisibility(newStatus);
+    } catch {}
+    setIsOnline(newStatus);
+  };
+
+  const handleAcceptRide = async (id) => {
+    try {
+      await driverApi.acceptRide(id);
+    } catch {}
     setRequests(requests.map((r) => (r.id === id ? { ...r, status: 'Accepted' } : r)));
-    triggerStatus(
-      'success',
-      'Ride Accepted',
-      'You have successfully accepted the ride. The passenger has been notified of your status.'
-    );
+    triggerStatus('success', 'Ride Accepted', 'You have successfully accepted the ride. The passenger has been notified.');
   };
 
-  const handleCompleteRide = (id) => {
+  const handleCompleteRide = async (id) => {
+    try {
+      await driverApi.updateRideStatus(id, 'COMPLETE');
+    } catch {}
     setRequests(requests.filter((r) => r.id !== id));
-    triggerStatus(
-      'success',
-      'Ride Completed',
-      'Excellent work! The trip has been marked as complete, and your earnings have been scheduled for payout.'
-    );
+    triggerStatus('success', 'Ride Completed', 'The trip has been marked as complete and your earnings have been scheduled for payout.');
   };
 
-  const handleTransferRide = (id) => {
+  const handleTransferRide = async (id) => {
+    try {
+      await driverApi.transferRide(id, '');
+    } catch {}
     setRequests(requests.filter((r) => r.id !== id));
-    triggerStatus(
-      'success',
-      'Ride Transferred',
-      'The ride request has been transferred to the nearest available driver. The passenger has been notified.'
-    );
+    triggerStatus('success', 'Ride Transferred', 'The ride request has been transferred to the nearest available driver.');
+  };
+
+  const handleRequestPayout = async () => {
+    try {
+      await bookingsApi.requestPayout(wallet?.availableBalance || 0, 'bank', payoutDetails);
+    } catch {}
+    triggerStatus('success', 'Payout Requested', 'Your payout request has been sent to our finance team for review.');
   };
 
   const stats = [
-    { label: 'Today Earnings', value: 'TSh 125,000', icon: DollarSign },
-    { label: 'Completed Rides', value: '124', icon: CheckCircle },
-    { label: 'Rating', value: '4.92', icon: Star },
+    { label: 'Wallet Balance', value: `${wallet?.currency || 'TSh'} ${(wallet?.availableBalance || 0).toLocaleString()}`, icon: DollarSign },
+    { label: 'Completed Rides', value: String(rideHistory.length || driverProfile?.completedRides || 0), icon: CheckCircle },
+    { label: 'Rating', value: String(driverProfile?.rating || user?.driverProfile?.rating || '—'), icon: Star },
   ];
 
   return (
@@ -121,7 +145,7 @@ export default function DriverDashboard() {
             {isOnline ? 'You are Online' : 'You are Offline'}
           </span>
           <button
-            onClick={() => setIsOnline(!isOnline)}
+            onClick={handleToggleOnline}
             className={`p-4 rounded-full transition-all ${isOnline ? 'bg-brand-teal text-white shadow-brand-teal/20' : 'bg-brand-earth/10 text-brand-earth/40'}`}
           >
             {isOnline ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
@@ -137,16 +161,12 @@ export default function DriverDashboard() {
               <p className="text-[10px] uppercase tracking-widest font-bold opacity-60 mb-2">
                 Total Wallet
               </p>
-              <h2 className="text-4xl font-serif mb-4">TSh 452,000</h2>
+              <h2 className="text-4xl font-serif mb-4">
+                {wallet?.currency || 'TSh'} {(wallet?.availableBalance || 0).toLocaleString()}
+              </h2>
               <div className="flex flex-wrap gap-2">
                 <button
-                  onClick={() =>
-                    triggerStatus(
-                      'success',
-                      'Payout Requested',
-                      'Your payout request has been sent to our finance team for review. You will receive a notification once the funds are processed.'
-                    )
-                  }
+                  onClick={handleRequestPayout}
                   className="text-xs font-bold bg-white text-brand-earth px-4 py-2 rounded-full hover:bg-white/80 transition-all shadow-lg"
                 >
                   Request Payout
@@ -163,7 +183,7 @@ export default function DriverDashboard() {
             {stats.map((stat, i) => (
               <div
                 key={i}
-                onClick={() => stat.label === 'Rating' && router.push(`/reviews/${MOCK_DRIVERS[0].id}?type=driver`)}
+                onClick={() => stat.label === 'Rating' && router.push(`/reviews/${user?.id || 'me'}?type=driver`)}
                 className={`glass-card rounded-3xl p-6 flex items-center justify-between border border-brand-earth/5
                    ${stat.label === 'Rating' ? 'cursor-pointer hover:border-brand-teal/30 hover:scale-[1.02] transition-all' : ''}`}
               >

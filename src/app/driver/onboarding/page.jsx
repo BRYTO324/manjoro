@@ -13,24 +13,46 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import StatusModal from '@/components/StatusModal';
+import { authApi, setTokens, setStoredUser } from '@/lib/api';
 
 export default function DriverOnboarding() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState('');
   const [payoutMethod, setPayoutMethod] = useState(null);
+  const [personalData, setPersonalData] = useState({ govId: '', dob: '', email: '', phone: '', firstName: '', lastName: '' });
   const [vehicleData, setVehicleData] = useState({
-    type: 'Safari Van (4x4)',
-    make: '',
-    model: '',
-    color: '',
-    plateNumber: '',
-    maxPassengers: '',
-    ownershipType: 'Individual',
+    type: 'Safari Van (4x4)', make: '', model: '', color: '',
+    plateNumber: '', maxPassengers: '', ownershipType: 'Individual',
   });
 
-  const handleComplete = () => {
-    setShowSuccess(true);
+  const handleComplete = async () => {
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const res = await authApi.register('DRIVER', {
+        firstName: personalData.firstName || 'Driver',
+        lastName: personalData.lastName || 'Partner',
+        email: personalData.email,
+        password: 'Temp@1234!',
+        phone: personalData.phone,
+        vehicleType: vehicleData.type.split(' ')[0].toUpperCase(),
+        vehicleMake: vehicleData.make,
+        vehicleModel: vehicleData.model,
+        vehiclePlate: vehicleData.plateNumber,
+        pricePerKm: 150,
+      });
+      const data = res?.data ?? res;
+      setTokens(data.accessToken, data.refreshToken);
+      setStoredUser(data.user);
+      setShowSuccess(true);
+    } catch (err) {
+      setError(err.message || 'Registration failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -93,23 +115,36 @@ export default function DriverOnboarding() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 <div>
-                  <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">
-                    Government ID Number
-                  </label>
-                  <input
-                    type="text"
-                    className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none"
-                    placeholder="e.g. 19900101-XXXX-XXXX"
-                  />
+                  <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">First Name</label>
+                  <input type="text" className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none" placeholder="John"
+                    value={personalData.firstName} onChange={(e) => setPersonalData({ ...personalData, firstName: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">Last Name</label>
+                  <input type="text" className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none" placeholder="Doe"
+                    value={personalData.lastName} onChange={(e) => setPersonalData({ ...personalData, lastName: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">Email Address</label>
+                  <input type="email" className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none" placeholder="driver@example.com"
+                    value={personalData.email} onChange={(e) => setPersonalData({ ...personalData, email: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">Phone Number</label>
+                  <input type="tel" className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none" placeholder="+255..."
+                    value={personalData.phone} onChange={(e) => setPersonalData({ ...personalData, phone: e.target.value })} />
                 </div>
                 <div>
                   <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">
-                    Date of Birth
+                    Government ID Number
                   </label>
-                  <input
-                    type="date"
-                    className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none"
-                  />
+                  <input type="text" className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none" placeholder="e.g. 19900101-XXXX-XXXX"
+                    value={personalData.govId} onChange={(e) => setPersonalData({ ...personalData, govId: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-[10px] uppercase font-bold tracking-widest text-brand-earth/40 mb-2">Date of Birth</label>
+                  <input type="date" className="w-full p-4 rounded-xl border border-brand-earth/10 outline-none"
+                    value={personalData.dob} onChange={(e) => setPersonalData({ ...personalData, dob: e.target.value })} />
                 </div>
               </div>
 
@@ -442,11 +477,16 @@ export default function DriverOnboarding() {
                 </button>
                 <button
                   onClick={handleComplete}
-                  disabled={!payoutMethod}
-                  className={`flex-[2] bg-brand-teal text-white py-4 md:py-5 rounded-full font-bold flex items-center justify-center shadow-xl transition-all ${!payoutMethod ? 'opacity-50 grayscale cursor-not-allowed' : 'hover:scale-105'} text-xs md:text-sm`}
+                  disabled={!payoutMethod || isSubmitting}
+                  className={`flex-[2] bg-brand-teal text-white py-4 md:py-5 rounded-full font-bold flex items-center justify-center shadow-xl transition-all ${(!payoutMethod || isSubmitting) ? 'opacity-50 grayscale cursor-not-allowed' : 'hover:scale-105'} text-xs md:text-sm`}
                 >
-                  Submit Final Application <CheckCircle2 className="ml-2 w-4 h-4 md:w-5 md:h-5" />
+                  {isSubmitting ? (
+                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  ) : (
+                    <>Submit Final Application <CheckCircle2 className="ml-2 w-4 h-4 md:w-5 md:h-5" /></>
+                  )}
                 </button>
+                {error && <p className="text-red-500 text-xs mt-2 col-span-2">{error}</p>}
               </div>
             </motion.div>
           )}

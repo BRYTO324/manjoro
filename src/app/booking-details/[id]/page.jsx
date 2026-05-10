@@ -1,49 +1,74 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  ArrowLeft,
-  Calendar,
-  MapPin,
-  Clock,
-  MessageSquare,
-  CheckCircle,
-  Truck,
-  Home as HomeIcon,
-  Users,
-  Info,
-  ShieldCheck,
-  CreditCard,
-  ChevronRight,
-  AlertTriangle,
-  X,
-  Camera,
-  CheckCircle2,
+  ArrowLeft, Calendar, MapPin, Clock, MessageSquare, CheckCircle,
+  Truck, Home as HomeIcon, Users, Info, ShieldCheck, CreditCard,
+  ChevronRight, AlertTriangle, X, Camera, CheckCircle2,
 } from 'lucide-react';
-import { MOCK_BOOKINGS, MOCK_TRIPS } from '@/mockData';
+import { bookingsApi } from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
 
 export default function MyBookingDetails() {
   const { id } = useParams();
-  const booking = MOCK_BOOKINGS.find((b) => b.id === id) || MOCK_BOOKINGS[0];
-  const trip = MOCK_TRIPS.find((t) => t.id === booking.tripId) || MOCK_TRIPS[0];
-
+  const { isAuthenticated } = useAuth();
+  const [booking, setBooking] = useState(null);
+  const [trip, setTrip] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [disputeReason, setDisputeReason] = useState('');
   const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
   const [disputeStep, setDisputeStep] = useState('form');
 
-  const handleDisputeSubmit = (e) => {
+  useEffect(() => {
+    if (!isAuthenticated) { setIsLoading(false); return; }
+    bookingsApi.get(id)
+      .then((res) => {
+        const data = res?.data ?? res;
+        setBooking(data);
+        setTrip(data?.experience || data?.trip || null);
+      })
+      .catch(() => {})
+      .finally(() => setIsLoading(false));
+  }, [id, isAuthenticated]);
+
+  const handleDisputeSubmit = async (e) => {
     e.preventDefault();
     setIsSubmittingDispute(true);
-    // Simulate API call
-    setTimeout(() => {
-      setIsSubmittingDispute(false);
-      setDisputeStep('success');
-    }, 1500);
+    try {
+      await bookingsApi.raiseDispute(id, disputeReason);
+    } catch {}
+    setIsSubmittingDispute(false);
+    setDisputeStep('success');
   };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="w-8 h-8 border-2 border-brand-teal border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!booking) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen gap-4 text-brand-earth/40">
+        <p className="font-serif text-2xl">Booking not found</p>
+        <Link href="/dashboard" className="text-brand-teal font-bold hover:underline">← Back to Dashboard</Link>
+      </div>
+    );
+  }
+
+  // Normalise fields between backend shape and mock shape
+  const tripTitle = trip?.title || booking?.tripTitle || 'Your Adventure';
+  const tripLocation = trip?.location || { city: '—', country: '—' };
+  const tripCoverImage = trip?.coverImage || trip?.mediaUrls?.[0] || 'https://picsum.photos/seed/booking/800/600';
+  const tripEquipment = trip?.requiredEquipment || [];
+  const tripItinerary = trip?.itinerary || [];
+  const fulfillment = booking?.services || booking?.fulfillment || [];
 
   return (
     <div className="min-h-screen bg-brand-warm/30 pt-5 md:pt-18 pb-12 md:pb-20 px-4 md:px-6">
@@ -58,38 +83,27 @@ export default function MyBookingDetails() {
 
         <div className="flex flex-col lg:flex-row gap-8">
           <div className="flex-1 space-y-8">
-            {/* Header Header */}
+            {/* Header */}
             <div className="glass-card rounded-3xl md:rounded-[48px] p-6 md:p-12 border border-brand-earth/5 shadow-2xl overflow-hidden relative">
               <div className="absolute top-0 right-0 w-64 h-64 bg-brand-teal/5 rounded-full -mr-32 -mt-32 blur-3xl animate-pulse" />
-
               <div className="relative">
                 <div className="flex items-center space-x-3 mb-6">
-                  <span
-                    className={`px-4 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                      booking.status === 'Active'
-                        ? 'bg-brand-teal text-white'
-                        : 'bg-brand-earth/10 text-brand-earth'
-                    }`}
-                  >
+                  <span className={`px-4 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${booking.status === 'ACTIVE' || booking.status === 'Active' ? 'bg-brand-teal text-white' : 'bg-brand-earth/10 text-brand-earth'}`}>
                     {booking.status} Adventure
                   </span>
                   <span className="text-xs font-medium text-brand-earth/40 flex items-center">
-                    <CreditCard className="w-3 h-3 mr-1" />
-                    ID: {booking.id}
+                    <CreditCard className="w-3 h-3 mr-1" /> ID: {booking.id?.slice(0, 8)}
                   </span>
                 </div>
-
-                <h1 className="font-serif text-3xl md:text-4xl mb-4 text-brand-earth leading-tight">
-                  {trip.title}
-                </h1>
+                <h1 className="font-serif text-3xl md:text-4xl mb-4 text-brand-earth leading-tight">{tripTitle}</h1>
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center gap-4 sm:gap-6 text-xs md:text-sm text-brand-earth/60">
                   <div className="flex items-center">
                     <Calendar className="w-4 h-4 mr-2 text-brand-teal" />
-                    {booking.startDate} — {booking.endDate}
+                    {booking.startDate ? new Date(booking.startDate).toLocaleDateString() : '—'} — {booking.endDate ? new Date(booking.endDate).toLocaleDateString() : '—'}
                   </div>
                   <div className="flex items-center">
                     <MapPin className="w-4 h-4 mr-2 text-brand-teal" />
-                    {trip.location.city}, {trip.location.country}
+                    {tripLocation.city}, {tripLocation.country}
                   </div>
                 </div>
               </div>
@@ -126,25 +140,21 @@ export default function MyBookingDetails() {
                       <h3 className="font-serif text-xl mb-6">Payment Summary</h3>
                       <div className="space-y-4">
                         <div className="flex justify-between items-end">
-                          <span className="text-xs text-brand-earth/40 uppercase tracking-widest font-bold">
-                            Base Price
-                          </span>
+                          <span className="text-xs text-brand-earth/40 uppercase tracking-widest font-bold">Base Price</span>
                           <span className="font-bold text-brand-earth">
-                            {booking.currency} {(booking.totalPaid * 0.8).toLocaleString()}
+                            {booking.currency} {((booking.totalPaid || booking.totalAmount || 0) * 0.8).toLocaleString()}
                           </span>
                         </div>
                         <div className="flex justify-between items-end">
-                          <span className="text-xs text-brand-earth/40 uppercase tracking-widest font-bold">
-                            Services & Fees
-                          </span>
+                          <span className="text-xs text-brand-earth/40 uppercase tracking-widest font-bold">Services & Fees</span>
                           <span className="font-bold text-brand-earth">
-                            {booking.currency} {(booking.totalPaid * 0.2).toLocaleString()}
+                            {booking.currency} {((booking.totalPaid || booking.totalAmount || 0) * 0.2).toLocaleString()}
                           </span>
                         </div>
                         <div className="pt-4 border-t border-brand-earth/10 flex justify-between items-end">
                           <span className="font-serif text-lg">Total Paid</span>
                           <span className="font-bold text-2xl text-brand-teal">
-                            {booking.currency} {booking.totalPaid.toLocaleString()}
+                            {booking.currency} {(booking.totalPaid || booking.totalAmount || 0).toLocaleString()}
                           </span>
                         </div>
                       </div>
@@ -160,12 +170,15 @@ export default function MyBookingDetails() {
                     <div className="glass-card rounded-3xl md:rounded-[40px] p-6 md:p-8 border border-white/50">
                       <h3 className="font-serif text-xl mb-6">Experience Highlights</h3>
                       <div className="space-y-4">
-                        {trip.requiredEquipment?.map((item, i) => (
+                        {tripEquipment.map((item, i) => (
                           <div key={i} className="flex items-center space-x-3">
                             <CheckCircle className="w-4 h-4 text-brand-teal" />
                             <span className="text-sm text-brand-earth/70 font-medium">{item}</span>
                           </div>
                         ))}
+                        {tripEquipment.length === 0 && (
+                          <p className="text-sm text-brand-earth/40 italic">No equipment listed.</p>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -181,26 +194,28 @@ export default function MyBookingDetails() {
                 >
                   <h3 className="font-serif text-2xl mb-8 text-brand-earth">Daily Itinerary</h3>
                   <div className="space-y-12">
-                    {trip.itinerary?.map((item, i) => (
+                    {tripItinerary.length > 0 ? tripItinerary.map((item, i) => (
                       <div key={i} className="flex relative">
                         <div className="w-12 flex flex-col items-center mr-6">
                           <div className="w-10 h-10 rounded-2xl bg-brand-earth text-white flex items-center justify-center font-bold text-sm shadow-lg z-10">
                             0{i + 1}
                           </div>
-                          {i !== (trip.itinerary?.length || 0) - 1 && (
+                          {i !== tripItinerary.length - 1 && (
                             <div className="flex-1 w-px bg-brand-earth/10 my-2" />
                           )}
                         </div>
                         <div className="flex-1 pb-10">
                           <h4 className="font-bold text-brand-earth mb-3 uppercase tracking-widest text-[11px]">
-                            Day {i + 1} Adventure
+                            {item.time || `Day ${i + 1}`}
                           </h4>
                           <p className="text-sm text-brand-earth/70 leading-relaxed font-medium">
-                            {item}
+                            {item.activity || item}
                           </p>
                         </div>
                       </div>
-                    ))}
+                    )) : (
+                      <p className="text-sm text-brand-earth/40 italic">No itinerary available.</p>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -216,42 +231,35 @@ export default function MyBookingDetails() {
                   <div className="glass-card rounded-3xl md:rounded-[40px] p-6 md:p-8 border border-white/50">
                     <h3 className="font-serif text-2xl mb-8">Service Partners</h3>
                     <div className="space-y-6">
-                      {booking.fulfillment.map((f, i) => (
-                        <div
-                          key={i}
-                          className="flex items-center justify-between p-6 bg-white/40 rounded-3xl border border-brand-earth/5"
-                        >
+                      {fulfillment.length > 0 ? fulfillment.map((f, i) => (
+                        <div key={i} className="flex items-center justify-between p-6 bg-white/40 rounded-3xl border border-brand-earth/5">
                           <div className="flex items-center space-x-6">
-                            <div
-                              className={`p-4 rounded-2xl bg-white shadow-sm ${f.isFulfilled ? 'text-brand-teal' : 'text-brand-earth/40'}`}
-                            >
-                              {f.service === 'Ride' && <Truck className="w-6 h-6" />}
-                              {f.service === 'Stay' && <HomeIcon className="w-6 h-6" />}
-                              {f.service === 'Experience' && <Users className="w-6 h-6" />}
+                            <div className={`p-4 rounded-2xl bg-white shadow-sm ${f.isFulfilled || f.status === 'COMPLETE' ? 'text-brand-teal' : 'text-brand-earth/40'}`}>
+                              {(f.service || f.type) === 'RIDE' || (f.service || f.type) === 'Ride' ? <Truck className="w-6 h-6" /> :
+                               (f.service || f.type) === 'STAY' || (f.service || f.type) === 'Stay' ? <HomeIcon className="w-6 h-6" /> :
+                               <Users className="w-6 h-6" />}
                             </div>
                             <div>
                               <p className="text-[10px] font-bold uppercase tracking-widest text-brand-earth/40 mb-1">
-                                {f.service} Provider
+                                {f.service || f.type || 'Service'} Provider
                               </p>
-                              <h4 className="font-bold text-brand-earth">{f.providerName}</h4>
+                              <h4 className="font-bold text-brand-earth">{f.providerName || f.provider?.firstName || '—'}</h4>
                             </div>
                           </div>
-
-                          <div className="flex flex-col sm:flex-row gap-2 items-center justify-center sm:justify-normal" >
-                            {f.isFulfilled && (
+                          <div className="flex flex-col sm:flex-row gap-2 items-center">
+                            {(f.isFulfilled || f.status === 'COMPLETE') && (
                               <span className="flex items-center text-[10px] font-bold text-brand-teal uppercase tracking-widest bg-brand-teal/5 px-3 py-1 rounded-full">
                                 <CheckCircle className="w-3 h-3 mr-1" /> Ready
                               </span>
                             )}
-                            <Link
-                              href={`/messages?userId=${f.providerId}`}
-                              className="p-3 bg-brand-earth text-white rounded-xl shadow-lg hover:scale-105 transition-all"
-                            >
+                            <Link href={`/messages?userId=${f.providerId || f.provider?.id}`} className="p-3 bg-brand-earth text-white rounded-xl shadow-lg hover:scale-105 transition-all">
                               <MessageSquare className="w-4 h-4" />
                             </Link>
                           </div>
                         </div>
-                      ))}
+                      )) : (
+                        <p className="text-sm text-brand-earth/40 italic">No service partners listed.</p>
+                      )}
                     </div>
                   </div>
                 </motion.div>

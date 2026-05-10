@@ -1,0 +1,80 @@
+version: '3.9'
+
+services:
+  # ─── PostgreSQL + PostGIS ──────────────────────────────────────────────────
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: manjaro_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: manjaro_db
+      POSTGRES_USER: manjaro_user
+      POSTGRES_PASSWORD: manjaro_pass
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U manjaro_user -d manjaro_db']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - manjaro_net
+
+  # ─── Redis ─────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: manjaro_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass manjaro_redis_pass
+    ports:
+      - '6380:6379'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', 'manjaro_redis_pass', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - manjaro_net
+
+  # ─── API (dev with hot reload) ─────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      target: builder          # Use build stage for dev (has devDeps + ts-node-dev)
+    container_name: manjaro_api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://manjaro_user:manjaro_pass@postgres:5432/manjaro_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: manjaro_redis_pass
+      NODE_ENV: development
+    ports:
+      - '5000:5000'
+    volumes:
+      - ./src:/app/src            # Hot reload
+      - ./prisma:/app/prisma
+    command: npm run dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - manjaro_net
+
+# ─── Named volumes ──────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+  redis_data:
+
+# ─── Network ────────────────────────────────────────────────────────────────
+networks:
+  manjaro_net:
+    driver: bridge

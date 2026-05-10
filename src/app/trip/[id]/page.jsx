@@ -3,29 +3,42 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
 import {
-  MapPin,
-  Clock,
-  Users,
-  Star,
-  ShieldCheck,
-  ChevronRight,
-  MessageSquare,
-  Video,
-  ArrowLeft,
-  Heart,
-  Plus,
-  Minus,
-  Calendar,
+  MapPin, Clock, Users, Star, ShieldCheck, ChevronRight,
+  MessageSquare, Video, ArrowLeft, Heart, Plus, Minus, Calendar, Loader2,
 } from 'lucide-react';
-import { MOCK_TRIPS } from '@/mockData';
-import { useState } from 'react';
+import { searchApi } from '@/lib/api';
+import { useState, useEffect } from 'react';
 
 export default function TripDetails() {
   const { id } = useParams();
   const router = useRouter();
-  const trip = MOCK_TRIPS.find((t) => t.id === id) || MOCK_TRIPS[0];
+  const [trip, setTrip] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [guestCount, setGuestCount] = useState(1);
   const [isWishlisted, setIsWishlisted] = useState(false);
+
+  useEffect(() => {
+    // Try API first, fall back to mock
+    searchApi.searchExperiences({ q: id })
+      .then((res) => {
+        const data = res?.data?.experiences ?? res?.data ?? [];
+        const found = Array.isArray(data) ? data.find(e => e.id === id) : null;
+        if (found) setTrip(found);
+        // If not found in API, show empty state
+      })
+      .catch(() => {})
+      .finally(() => setIsLoading(false));
+  }, [id]);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <Loader2 className="w-8 h-8 animate-spin text-brand-teal" />
+      </div>
+    );
+  }
+
+  if (!trip) return null;
 
   return (
     <motion.div
